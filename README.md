@@ -48,7 +48,7 @@ This is an overview. [docs/physics.md](docs/physics.md) gives the equations and 
 
 These parts are stand-ins rather than physics:
 
-- Turbulence: band-limited noise on exhaust valve flow, and Lighthill's eighth-power jet-noise law at each tailpipe.
+- Each cylinder or rotary chamber has an independent exhaust turbulence signal. Its strength and bandwidth follow the upstream gas state and the opening area. The model also includes jet noise at each tailpipe.
 - Structure noise: the rate of cylinder pressure rise ringing three invented "block" resonances, mixed low.
 - Turbo whistle, described above.
 - A treble loss in the characteristic pipes, fitted to match the grid solver; without it, shocks that are real in the model reach the tailpipe and radiate as clicks.
@@ -68,6 +68,7 @@ sim/                 the simulator, in Rust (one crate: library, CLI, WebAssembl
   src/spec.rs        the engine-definition format and its derived defaults
   src/live.rs        the real-time session used by the browser, and its WebAssembly C ABI
   src/lib.rs         the crate root and the quality levels
+  src/acoustics.rs   exhaust-port turbulence and muffler lining losses
   src/audio.rs       decimation to 48 kHz, stereo level detector, WAV output
   src/render.rs      scene playback, mixing, peak control and recording
   src/telemetry.rs   frame description and strobe timing shared by CLI and live sessions
@@ -132,7 +133,7 @@ For a shorter listening set, try `ls9_pull`, `quattro_pull` and `twostroke_blips
 
 The analyzer uses the chamber count and crank cycle from `telemetry.json`. The optional cylinder count is a fallback for old renders. Add `--peaks` to check reconstruction peaks in the finished WAV with a separate 4× resampler (requires SciPy). Scene errors such as unknown quality names, invalid drive settings and unknown engine override keys now return exit code 2. Custom simulation rates must be whole multiples of 48 kHz for rendering.
 
-After building the CLI, run `python3 tools/audio_test.py` from the repository root for short renders that check warmup, output length, shift transients, strobe timing and bad inputs. Run `cargo test --locked` in `sim/` for the delay-line and peak-meter tests.
+After building the CLI, run `python3 tools/audio_test.py` from the repository root for short renders that check warmup, output length, shift transients, strobe timing, exhaust noise and bad inputs. Run `cargo test --locked` in `sim/` for the delay-line, peak-meter, turbulence and liner tests.
 
 ### The web app
 

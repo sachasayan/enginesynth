@@ -73,9 +73,24 @@ Losses and filtering in a characteristic pipe:
 
   for each pipe's radius r and gas temperature (ν from Sutherland's law for air at atmospheric pressure, Pr = 0.71). In the time domain this is exp(−a sqrt(s)) per crossing, with a = len · (1 + (γ − 1)/sqrt(Pr)) · sqrt(ν) / (r c). The sqrt(s) is approximated by seven first-order high-pass sections with poles at 20 Hz × 4^k; magnitude and phase are within 10% and 10 degrees of the exact form from 100 Hz to 20 kHz. The per-metre form was derived for this project from the wavenumber quoted in [arXiv 1812.11063](https://arxiv.org/pdf/1812.11063); see also [Weston 1953](https://www.ece.uvic.ca/~bctill/papers/numacoust/Weston_1953.pdf) for the wide-tube regime. Bulk (classical) absorption is under 2% of this at 10 kHz over these lengths and is left out.
 - **Treble loss, fitted, not physical** (`TREBLE_HZ = 5000`). At high load, exhaust pulses steepen into true shocks in the model, and the open end radiates each one as a click. The grid solver does not produce them only because it damps waves shorter than about eight cells, which is a numerical effect. To match it, each crossing also passes a second-order Butterworth low-pass with cutoff 5 kHz × (1 m / length)^(1/4), read ahead by its own low-frequency delay so pipe lengths and tuning are unchanged. 5 kHz was fitted to the grid's spectra above 4 kHz. This term copies a numerical artifact and is labelled as fitted in the app.
-- **Mufflers.** On characteristics a muffler is an exit loss coefficient on the tailpipe's dynamic head (`MUFFLER_ZETA = 7`, which reproduces the grid muffler's back-pressure of about 0.34 bar at full power on a large V8; a definition may set `muffler_zeta`) and an absorptive shelf that removes 20% of the wave above 600 Hz per crossing. All three numbers are fitted to the grid solver, not derived.
+- **Mufflers.** The characteristic solver retains the exit restriction on the tailpipe dynamic head (`MUFFLER_ZETA = 7`, adjustable with `muffler_zeta`). Both solvers now model absorption in the chamber. See below.
 
 What this solver gives up: entropy is one value per pipe (it cannot carry hot slugs from an exhaust valve), so exhaust primaries always stay on the grid; mass is not exactly conserved inside a pipe during transients; and characteristic intake runners make engines with one throttle per cylinder unstable at idle, so those engines keep grid runners.
+
+### Muffler packing (`acoustics.rs`, `pipe.rs`, `wave.rs`)
+
+The library uses a wall friction coefficient of at least 0.1 to mark a packed section. The lining loss scales with the exposed wall area per volume, which is proportional to 1/D for a circular bore. The high-frequency amplitude loss in nepers per metre is
+
+    a = −ln(1 − A) · (0.17 / 0.50) / D
+
+Here D is in metres. A = 0.20 and the 600 Hz corner are the existing fitted values, referenced to the default 0.50 m chamber with a 0.17 m bore. A longer chamber or smaller bore increases the attenuation. Plain pipes do not get this extra loss. The native experiment settings `ENGSIM_ABSORB` and `ENGSIM_ABSORB_HZ` set the reference fraction and corner for both paths. Zero disables packing while leaving friction in place.
+
+In the characteristic solver, each crossing retains exp(−a L) of the high-frequency component over length L. The low-frequency part passes through the existing first-order shelf. In the grid solver, a local auxiliary velocity v follows the gas velocity u. With ω = 2π times the corner frequency, the equivalent moving mass per unit volume is M = 2 ρ₀ c₀ a / ω, evaluated at the pipe's initial state. The lining step integrates
+
+    dv/dt = ω (u − v)
+    ρ du/dt = −M ω (u − v)
+
+At steady flow the slip goes to zero. For small, high-frequency travelling waves, the kinetic part carries half the acoustic energy, so a momentum relaxation rate of 2 c₀ a gives the target amplitude decay in the weak-loss limit. Backward Euler damps slip monotonically. Equal and opposite impulses conserve the momentum of gas plus auxiliary mass during this step. The energy transferred from the gas is the change in ½ M v². Lost relative kinetic energy becomes heat. This reduced model approximates a lined duct. It does not resolve porous material, baffles or perforations. The solvers share limiting loss and corner settings, but differ in dispersion and intermediate-frequency response.
 
 ## 4. Cylinders (`engine.rs`)
 
@@ -83,7 +98,19 @@ Each cylinder (or rotor face) is a single zone of gas with mass m, internal ener
 
 - **Kinematics.** Slider-crank: the piston's distance below top dead centre is x(θ) = r + l − (r cos θ + sqrt(l² − r² sin² θ)), with crank radius r = stroke/2 and rod length l. V = V_c + A_p x, with the clearance volume from the compression ratio.
 - **Piston work.** Over each step the gas is compressed or expanded isentropically: E ← E · (V_0/V_1)^(γ−1), a cube root for γ = 4/3. The work E_0 − E_1 − p_atm (V_1 − V_0) goes to the crank (the piston's underside sees atmospheric pressure in a four-stroke and crankcase pressure in a two-stroke).
-- **Valves.** A poppet valve is an orifice with discharge coefficient 0.62 on the curtain area n π d L(θ), capped at 0.9 of the valve's own area. The lift curve is L(θ) = L_max · sin(π x)^1.4, with x running from 0 to 1 across the seat-to-seat window. On the pipe side the valve exchanges gas with a fixed 35 mm of port (all grid cells within it share the exchange in proportion to their mass), so valve flow does not depend on cell size. Exhaust valve flow carries low-pass-filtered random noise of about 10% rms, a stand-in for turbulence.
+- **Valves.** A poppet valve is an orifice with discharge coefficient 0.62 on the curtain area n π d L(θ), capped at 0.9 of the valve's own area. The lift curve is L(θ) = L_max · sin(π x)^1.4, with x running from 0 to 1 across the seat-to-seat window. On the pipe side the valve exchanges gas with a fixed 35 mm of port (all grid cells within it share the exchange in proportion to their mass), so valve flow does not depend on cell size. The exhaust orifice flow also carries the stochastic variation described below.
+
+**Exhaust turbulence.** Each piston cylinder or rotary chamber has a separate seeded process. The same calculation runs at the exhaust ports of a two-stroke. For either direction of flow, the upstream ideal-gas density and the magnitude of the unperturbed orifice mass flow give a representative velocity U. The effective area S already includes the discharge coefficient.
+
+    U = |ṁ| / (ρ_up S)            D_eff = sqrt(4 S / π)
+    f_c = min(0.24 U / D_eff, 8000 Hz)
+    I = 0.045 U / (U + 0.05 c_up)
+
+The convective time scale sets the filter bandwidth. The fractional intensity tends to zero as the pressures equalize. The 0.24, 0.045 and 0.05 coefficients are modeling choices, and the 8 kHz cap bounds the bandwidth for small openings across quality levels. They have not been calibrated to recordings. This treats all exhaust valves of a cylinder as one effective opening.
+
+For substep Δt, h = π f_c Δt and r = (1 − h)/(1 + h). The filter updates x to r x + sqrt(1 − r²) ξ using an independent unit-variance input ξ. This keeps the stationary variance independent of the step size at fixed flow. Closing the port clears the filter state. The solver multiplies the orifice flow by 1 + clamp(I x, −0.25, 0.25) before applying the existing transfer limits, so one transfer determines mass and enthalpy on both sides. Intake flow and the separate tailpipe noise model are unchanged. A seed still gives repeatable runs, though earlier builds drew the shared turbulence from the combustion generator and therefore produced different sequences.
+
+**Regression measurement.** At 4,800 rpm a four-stroke cycle takes exactly 1,200 output frames. The LS9 test averages ten complete cycles of each exhaust channel, subtracts that average cycle, and bounds residual power relative to the repeating component. The residual includes combustion variation. Its lower bound guards against simply silencing the texture. The test uses final, light and heavy solver settings.
 - **Cam timing.** Events published at a checking lift h are converted to seat-to-seat events through the lift curve: the curve crosses h at x_h = asin((h/L_max)^(1/1.4)) / π from each end, so the seat-to-seat duration is the quoted duration divided by (1 − 2 x_h). A second cam profile (VTEC-style switching) changes per cylinder at its next firing top dead centre, where both valves are shut.
 
 ### Combustion

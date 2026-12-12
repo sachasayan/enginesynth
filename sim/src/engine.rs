@@ -1,5 +1,6 @@
 //! The whole engine: cylinders, valves, volumes, pipes, crank dynamics and the microphones.
 
+use crate::acoustics::PortNoise;
 use crate::boost::*;
 use crate::gas::*;
 use crate::prof::{self, cat, cnt};
@@ -223,6 +224,7 @@ pub struct Cylinder {
     pub in_pipe: usize,
     pub in_port: Option<usize>,
     pub ex_pipe: usize,
+    exhaust_noise: PortNoise,
     // valve events in cycle angle (radians, 0 = firing TDC)
     ivo: f64,
     ivc: f64,
@@ -727,8 +729,6 @@ pub struct System {
     rpm_rate: f64,
     rng: Rng,
     cfl: f64,
-    valve_noise: f64,
-    vn_state: f64,
     block: [Svf; 3],
     pub stats: Stats,
     pub plenum: Option<usize>,
@@ -754,13 +754,12 @@ pub struct System {
     af_rng: Rng,
     /// one cylinder's full-load charge of air, kg
     af_charge: f64,
-    /// Values that depend only on the step or on a slowly changing input, kept with the input they
-    /// were computed from and recomputed when it changes (so results are the same as computing
-    /// them every step): turbulence filter (dt, coefficient, normaliser), block-mode filter gains
-    /// (sample rate, gains), throttle shaping (command, command^1.6).
-    vn_cache: (f64, f64, f64),
     /// experiment `+m`: cheaper cube root and Woschni powers (see `Quality::fast_math`)
     pub fast_math: bool,
+    /// Values that depend only on the step or on a slowly changing input, kept with the input they
+    /// were computed from and recomputed when it changes (so results are the same as computing
+    /// them every step): block-mode filter gains
+    /// (sample rate, gains), throttle shaping (command, command^1.6).
     block_cache: (f64, [f64; 3]),
     thr_cache: (f64, f64),
     /// forced induction: blowers driven from the crank (empty for naturally aspirated engines)
@@ -1188,6 +1187,7 @@ impl System {
                 in_pipe: in_pipe[i / cpu],
                 in_port: in_port[i / cpu],
                 ex_pipe: ex_pipe[i / cpu],
+                exhaust_noise: PortNoise::new(seed, i),
                 ivo: if wankel { spec.port_in[0] * rad } else { ev_sets[0][0] },
                 ivc: if wankel { spec.port_in[1] * rad } else { ev_sets[0][1] },
                 evo: if wankel { spec.port_ex[0] * rad } else { ev_sets[0][2] },
@@ -1298,7 +1298,6 @@ impl System {
             // its own random stream, so afterfire never shifts the draws of the rest of the model
             af_rng: Rng((seed ^ 0xA5F1_7E00_D15E_A5E5) | 1),
             af_charge: RHO_ATM * v_d,
-            vn_cache: (f64::NAN, 0.0, 0.0),
             fast_math: q.fast_math,
             block_cache: (f64::NAN, [0.0; 3]),
             thr_cache: (f64::NAN, 0.0),
@@ -1331,8 +1330,6 @@ impl System {
             rpm_rate: 0.0,
             rng: Rng(seed | 1),
             cfl: 0.5,
-            valve_noise: 0.10,
-            vn_state: 0.0,
             block: [Svf::default(); 3],
             stats: Stats::default(),
             plenum,
@@ -1587,14 +1584,6 @@ impl System {
 
         let pt2 = pt0.map(|_| std::time::Instant::now());
         // --- cylinders
-        // band-limited (about 4 kHz) turbulence in the valve flow, unit variance at any sample rate
-        if dt != self.vn_cache.0 {
-            let a_n = 1.0 - (-2.0 * PI * 4000.0 * dt).exp();
-            self.vn_cache = (dt, a_n, (a_n / (2.0 - a_n)).sqrt());
-        }
-        let (a_n, vn_norm) = (self.vn_cache.1, self.vn_cache.2);
-        self.vn_state += a_n * (self.rng.noise() - self.vn_state);
-        let vn = self.vn_state / vn_norm;
         let mut work_total = 0.0;
         let stroke = self.spec.stroke;
         let omega_now = self.omega;
@@ -1640,8 +1629,7 @@ impl System {
                     valve_exchange_vol(cy, &mut self.vols[pv], cda, dt, head)
                 } else {
                     let pipe = &mut self.pipes[cy.in_pipe];
-                    let cell = pipe.n - 1;
-                    valve_exchange(cy, pipe, cell, cda, dt, 0.0)
+                    valve_exchange(cy, pipe, Port::Intake, cda, dt)
                 };
                 if dm >= 0.0 {
                     let from_rev = dm.min(cy.reverted);
@@ -1657,7 +1645,7 @@ impl System {
                 let cda = if rotor { 0.7 * cy.ex_area * le } else { cy.ex_n * VALVE_CD * (PI * cy.ex_d * cy.lift_ex).min(0.9 * PI / 4.0 * cy.ex_d * cy.ex_d) };
                 let pipe = &mut self.pipes[cy.ex_pipe];
                 let m_before = cy.m;
-                let dm = valve_exchange(cy, pipe, 0, cda, dt, (self.valve_noise * vn).clamp(-0.5, 0.5));
+                let dm = valve_exchange(cy, pipe, Port::Exhaust, cda, dt);
                 if dm < 0.0 {
                     let f = (cy.m_fresh / m_before).clamp(0.0, 1.0);
                     cy.m_fresh += f * dm;
@@ -1692,6 +1680,8 @@ impl System {
                         }
                     }
                 }
+            } else if !cy.two {
+                cy.exhaust_noise.close();
             }
             if let Some(g) = cy.af_group {
                 // a cylinder that burned brings a flame into its group as it starts to exhaust,
@@ -1730,7 +1720,7 @@ impl System {
                 };
                 if open > 0.0 {
                     cy.swap_crankcase();
-                    let dm = valve_exchange(cy, pipe, cell, 0.7 * cy.in_area * open, dt, 0.0);
+                    let dm = valve_exchange(cy, pipe, Port::Intake, 0.7 * cy.in_area * open, dt);
                     cy.swap_crankcase();
                     self.stats.cc_in += dm;
                     if dm < 0.0 {
@@ -1776,7 +1766,7 @@ impl System {
                 if fe > 0.0 {
                     let pipe = &mut self.pipes[cy.ex_pipe];
                     let m_before = cy.m;
-                    let dm = valve_exchange(cy, pipe, 0, 0.7 * cy.ex_area * fe, dt, (self.valve_noise * vn).clamp(-0.5, 0.5));
+                    let dm = valve_exchange(cy, pipe, Port::Exhaust, 0.7 * cy.ex_area * fe, dt);
                     if dm < 0.0 {
                         // Scavenging is neither perfect displacement nor perfect mixing: the fresh
                         // stream enters low and loops up the far wall, so early on mostly burned gas
@@ -1794,6 +1784,8 @@ impl System {
                         cy.m_fresh += back;
                         self.stats.spilled -= back;
                     }
+                } else {
+                    cy.exhaust_noise.close();
                 }
                 if cy.m_fresh < 0.0 {
                     cy.m_fresh = 0.0;
@@ -2522,11 +2514,20 @@ fn jet_noise(s: &mut Source, rng: &mut Rng, w: Prim, d: f64, area: f64, fs: f64)
 /// A fixed physical length (not "one cell") keeps the valve flow independent of the grid.
 const PORT_LEN: f64 = 0.035;
 
-/// Flow through a poppet valve between a cylinder and the port end of a pipe.
-/// `cell` is the pipe's end cell (0 or n-1). Returns the mass that entered the cylinder
-/// this step (negative = left it).
+#[derive(Clone, Copy)]
+enum Port {
+    Intake,
+    Exhaust,
+}
+
+/// Conservative exchange at a valve or port. Apply the perturbation once,
+/// so exactly the same mass and enthalpy leave one side and enter the other.
 #[inline]
-fn valve_exchange(cy: &mut Cylinder, pipe: &mut Pipe, cell: usize, cda: f64, dt: f64, noise: f64) -> f64 {
+fn valve_exchange(cy: &mut Cylinder, pipe: &mut Pipe, port: Port, cda: f64, dt: f64) -> f64 {
+    let cell = match port {
+        Port::Exhaust => 0,
+        Port::Intake => pipe.n - 1,
+    };
     let m = ((PORT_LEN / pipe.dx).ceil() as usize).clamp(1, pipe.n / 2);
     let (j0, j1) = if cell == 0 { (0, m) } else { (pipe.n - m, pipe.n) };
     let mut vsum = 0.0;
@@ -2537,8 +2538,13 @@ fn valve_exchange(cy: &mut Cylinder, pipe: &mut Pipe, cell: usize, cda: f64, dt:
     let t_c = w.p / (w.rho * R_GAS);
     let p_y = cy.p();
     let t_y = cy.t();
+    let (up, temp, down) = if w.p > p_y { (w.p, t_c, p_y) } else { (p_y, t_y, w.p) };
+    let mut rate = orifice_mdot(cda, up, temp, down);
+    if matches!(port, Port::Exhaust) {
+        rate = cy.exhaust_noise.flow(rate, cda, up, temp, dt);
+    }
+    let mut dm = rate * dt;
     if w.p > p_y {
-        let mut dm = orifice_mdot(cda, w.p, t_c, p_y) * dt * (1.0 + noise);
         let dm_eq = (w.p - p_y) / (GAMMA * R_GAS * t_c * (1.0 / vsum + 1.0 / cy.v));
         // each port cell gives up the same fraction of what it holds, so none can be emptied
         let mut msum = 0.0;
@@ -2560,7 +2566,6 @@ fn valve_exchange(cy: &mut Cylinder, pipe: &mut Pipe, cell: usize, cda: f64, dt:
         cy.e += de;
         dm
     } else {
-        let mut dm = orifice_mdot(cda, p_y, t_y, w.p) * dt * (1.0 + noise);
         let dm_eq = (p_y - w.p) / (GAMMA * R_GAS * t_y * (1.0 / vsum + 1.0 / cy.v));
         dm = dm.min(0.5 * dm_eq).min(0.3 * cy.m).max(0.0);
         let h = CP * t_y;

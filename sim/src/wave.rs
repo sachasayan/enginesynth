@@ -20,8 +20,7 @@ const CAP: usize = 8192;
 /// Exit restriction of a muffler chamber, as a loss coefficient on the tailpipe's dynamic head.
 /// Chosen so the back-pressure matches what the grid solver's muffler produces.
 pub const MUFFLER_ZETA: f64 = 7.0;
-/// Corner frequency of a muffler's absorptive packing (overridable for tuning).
-pub const MUFFLER_ABSORB_HZ: f64 = 600.0;
+pub use crate::acoustics::{MUFFLER_ABSORB, MUFFLER_ABSORB_HZ};
 /// Plain pipe walls: boundary-layer (viscous and thermal) losses take a little of every sound
 /// wave. Modelled as a shelf: above WALL_LOSS_HZ a crossing loses 1 - exp(-WALL_LOSS * len / radius).
 /// 0.002 gives about 3.5% for 0.6 m of 70 mm pipe, the textbook order of magnitude near 2 kHz.
@@ -108,15 +107,6 @@ impl Kirch {
 fn nu_air(t: f64) -> f64 {
     let mu = 1.458e-6 * t.powf(1.5) / (t + 110.4);
     mu * R_GAS * t / P_ATM
-}
-
-/// Fraction of the wave above the corner frequency absorbed per crossing of the chamber.
-pub const MUFFLER_ABSORB: f64 = 0.2;
-fn absorb_frac() -> f64 {
-    std::env::var("ENGSIM_ABSORB").ok().and_then(|v| v.parse().ok()).unwrap_or(MUFFLER_ABSORB)
-}
-fn absorb_hz() -> f64 {
-    std::env::var("ENGSIM_ABSORB_HZ").ok().and_then(|v| v.parse().ok()).unwrap_or(MUFFLER_ABSORB_HZ)
 }
 
 /// Second-order Butterworth low-pass (transposed direct form II), unity gain at zero frequency.
@@ -425,7 +415,9 @@ impl WavePipe {
             let slowest = 0.08 * (GAMMA * R_GAS * 250.0).sqrt();
             let flights = (rate * len / slowest).ceil() as usize;
             let cap = flights.saturating_add(8).clamp(16, CAP).next_power_of_two();
-            segs.push(Seg { len, area: std::f64::consts::FRAC_PI_4 * d * d, dia: d, fric, zeta, absorb_hz: if fric >= 0.1 { absorb_hz() } else { WALL_LOSS_HZ }, absorb: if fric >= 0.1 { absorb_frac() } else { 1.0 - (-wall_loss() * len / (0.5 * d)).exp() }, al: 0.0, al_dt: f64::NAN, lp_r: 1.0, lp_l: 1.0, tl_r: Lp2::default(), tl_l: Lp2::default(), tl_delay: 0.0, bl_r: 1.0, bl_l: 1.0, kh_r: Kirch::default(), kh_l: Kirch::default(), kh_a: 0.0, x0: *x0, right: Line::new(1.0, cap), left: Line::new(1.0, cap), lam_in: 1.0, bet_in: 1.0, lam_out: 1.0, bet_out: 1.0 });
+            let loss = if fric >= 0.1 { crate::acoustics::packing_coefficient() / d } else { wall_loss() / (0.5 * d) };
+            let absorb = 1.0 - (-loss * len).exp();
+            segs.push(Seg { len, area: std::f64::consts::FRAC_PI_4 * d * d, dia: d, fric, zeta, absorb_hz: if fric >= 0.1 { crate::acoustics::absorb_hz() } else { WALL_LOSS_HZ }, absorb, al: 0.0, al_dt: f64::NAN, lp_r: 1.0, lp_l: 1.0, tl_r: Lp2::default(), tl_l: Lp2::default(), tl_delay: 0.0, bl_r: 1.0, bl_l: 1.0, kh_r: Kirch::default(), kh_l: Kirch::default(), kh_a: 0.0, x0: *x0, right: Line::new(1.0, cap), left: Line::new(1.0, cap), lam_in: 1.0, bet_in: 1.0, lam_out: 1.0, bet_out: 1.0 });
             *x0 += len;
         };
         for s in secs {

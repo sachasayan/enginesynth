@@ -1,6 +1,7 @@
 //! Quasi-1D compressible flow in a pipe of varying cross-section.
 //! Finite volume, MUSCL-Hancock reconstruction, HLLC fluxes, wall friction and heat transfer.
 
+use crate::acoustics::Liner;
 use crate::gas::*;
 use crate::prof::{self, cat, cnt};
 
@@ -189,6 +190,8 @@ pub struct Pipe {
     pub wave: Option<Box<crate::wave::WavePipe>>,
     /// muffler exit loss coefficient for this pipe on characteristics (None: the default)
     pub muffler_zeta: Option<f64>,
+    liner: Vec<Liner>,
+    liner_omega: f64,
     secs: Vec<Sec>,
     t_init: f64,
     pub smax_seen: f64,
@@ -251,6 +254,22 @@ impl Pipe {
         }
         let vol: Vec<f64> = area.iter().map(|a| a * dx).collect();
         let rho0 = P_ATM / (R_GAS * t_init);
+        // Match the characteristic solver's high-friction chamber marker.
+        // Only packed cells carry a relaxation state. Plain pipes stay cheap.
+        let mut liner = Vec::new();
+        let mut liner_omega = 0.0;
+        if fric.iter().any(|&f| f >= 0.1) {
+            liner_omega = std::f64::consts::TAU * crate::acoustics::absorb_hz();
+            let coeff = crate::acoustics::packing_coefficient();
+            if liner_omega > 0.0 && coeff > 0.0 {
+                let c = (GAMMA * R_GAS * t_init).sqrt();
+                for i in 0..n {
+                    if fric[i] >= 0.1 {
+                        liner.push(Liner::new(i, coeff / dia[i], rho0, c, liner_omega));
+                    }
+                }
+            }
+        }
         let inv_vol: Vec<f64> = vol.iter().map(|v| 1.0 / v).collect();
         let fric_2d: Vec<f64> = fric.iter().zip(&dia).map(|(f, d)| f / (2.0 * d)).collect();
         let four_d: Vec<f64> = dia.iter().map(|d| 4.0 / d).collect();
@@ -283,6 +302,8 @@ impl Pipe {
             s32: None,
             wave: None,
             muffler_zeta: None,
+            liner,
+            liner_omega,
             secs: secs.to_vec(),
             t_init,
             smax_seen: 0.0,
@@ -321,6 +342,7 @@ impl Pipe {
             let path = std::env::var("ENGSIM_WAVE_TRACE_FILE").unwrap_or_else(|_| "wave_trace.bin".into());
             wp.trace = Some(std::io::BufWriter::new(std::fs::File::create(path).unwrap()));
         }
+        self.liner = Vec::new(); // the wave path applies its own crossing loss
         self.wave = Some(wp);
     }
 
@@ -591,6 +613,9 @@ impl Pipe {
                 mom_a[i] = rho * un;
                 ene_a[i] = rcv * tn + 0.5 * rho * un * un;
             }
+        }
+        for cell in &mut self.liner {
+            cell.step(dt * self.liner_omega, &self.rho, &mut self.mom, &mut self.ene);
         }
         let pt = prof::lap(cat::GRID_UPDATE, pt);
         if let (Some(a), Some(b), Some(c), Some(d)) = (t0, t1, t2, t3) {

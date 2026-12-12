@@ -1,4 +1,5 @@
 //! engsim: engine sound from one-dimensional gas dynamics.
+mod acoustics;
 pub mod audio;
 pub mod boost;
 pub mod engine;

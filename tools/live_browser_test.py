@@ -33,10 +33,20 @@ try:
           const buf = new Float32Array(2048);
           const rms = () => { an.getFloatTimeDomainData(buf); let s = 0; for (const v of buf) s += v * v; return Math.sqrt(s / buf.length); };
           const wait = ms => new Promise(r => setTimeout(r, ms));
+          // setEngine resolves on the header. Wait for the first actual
+          // render callback before starting the timed idle/rev sequence.
+          async function firstFrame() {
+            const deadline = performance.now() + 8000;
+            while (!eng.frame) {
+              if (performance.now() >= deadline) throw Error('No audio frames for ' + eng.engine + ' (' + ctx.state + ')');
+              await wait(20);
+            }
+          }
           let frames = 0; eng.addEventListener('frame', () => frames++);
           let rebuilds = 0; eng.addEventListener('rebuild', () => rebuilds++);
           for (const name of engines) {
             if (name !== eng.engine) await eng.setEngine(name);
+            await firstFrame();
             frames = 0; eng.setMode('free'); eng.setThrottle(0); await wait(1500);
             const idle = { rpm: eng.frame && eng.frame[2], rms: rms() };
             eng.setThrottle(0.5); await wait(700);
@@ -47,7 +57,7 @@ try:
           eng.setMode('drive'); eng.setThrottle(1); await wait(4000);
           out.drive = { rpm: eng.frame[2], gear: eng.frame[5], kmh: eng.frame[6] * 3.6 };
           eng.setThrottle(0);
-          await eng.setEngine(eng.engine, { muffler_len: 0 }); await wait(500);
+          await eng.setEngine(eng.engine, { muffler_len: 0 }); await firstFrame(); await wait(500);
           out.rebuilds = rebuilds; out.afterOverride = { rpm: eng.frame && eng.frame[2], pipes: eng.header.pipes.length };
           await ctx.close();
           return out;
