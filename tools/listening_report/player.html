@@ -1,0 +1,343 @@
+<style>
+#listen{--mint:#b0f5d1;--mono:ui-monospace,"SF Mono",Menlo,monospace;background:#0d2224;color:#effff8;border-radius:18px;padding:24px 28px 20px;scroll-margin:16px;font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;box-shadow:0 6px 14px #14241f0b}
+#listen *{box-sizing:border-box}
+#listen :is(button,select){font:inherit;background:none;color:inherit;border:none;padding:0;cursor:pointer}
+#listen :focus-visible{outline:3px solid #f6ac7a;outline-offset:3px}
+#listen :is(.pick,.transport,.takes,.selection,.clock,.settings){display:flex;align-items:center;gap:12px}
+#listen :is(.pick,.transport){justify-content:space-between;flex-wrap:wrap}
+#listen .selection{min-width:0;max-width:100%;gap:8px}
+#listen .round{border:1px solid #49625f;border-radius:50%;height:34px;width:34px;flex:none;font-size:22px;line-height:1}
+#listen button:hover{box-shadow:inset 0 0 0 1px var(--mint)}
+#listen select{min-width:0;max-width:100%;color:#effff8;background:#0d2224;padding:5px 3px;font-size:clamp(16px,2vw,22px);letter-spacing:-.03em;font-weight:600;text-overflow:ellipsis}
+#listen #excerpt{font-size:15px;padding:7px 6px;color:#d9f6e9;border:1px solid #49625f;border-radius:7px;letter-spacing:0}
+#listen .takes{background:#1a3335;border-radius:9px;gap:3px;padding:4px}
+#listen .takes button{border-radius:6px;padding:8px 15px;font-size:14px;font-weight:600;color:#d6e1e0}
+#listen .takes button[aria-pressed=true]{background:var(--mint);color:#0c332c}
+#listen .takes button:first-child[aria-pressed=true]{background:#f9bc9d;color:#411708}
+#listen .takes button:nth-child(2):not(:last-child)[aria-pressed=true]{background:#f4dc90;color:#382702}
+#listen #detail{color:#c2d5d0;font:inherit;margin:10px 0 14px;max-width:none}
+#listen #plot{position:relative;cursor:crosshair;border:1px solid #32504d;border-radius:9px;overflow:hidden;background:#09191e}
+#listen canvas{display:block;width:100%;height:210px}
+#listen #cursor{position:absolute;left:0;width:2px;background:#fdfae0;top:0;bottom:0;box-shadow:0 0 4px #000;pointer-events:none}
+#listen #ticks{color:#adc2bf;font:11px var(--mono);display:flex;justify-content:space-between;margin:7px 2px 0}
+#listen .transport{margin:15px 0 0;font-size:14px;gap:13px}
+#listen #play{background:var(--mint);color:#0c332c;border-radius:22px;font-weight:650;width:92px;height:39px}
+#listen #time{font:13px var(--mono);font-variant-numeric:tabular-nums}
+#listen input{accent-color:var(--mint);vertical-align:middle;cursor:pointer;margin:0}
+#listen #seek{flex:1;min-width:60px}
+#listen #volume{width:88px}
+#listen .settings label{display:flex;align-items:center;gap:6px;cursor:pointer}
+#listen #save{color:var(--mint);white-space:nowrap;text-decoration:underline;text-underline-offset:4px}
+#listen #stats{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;border-top:1px solid #32504d;padding-top:15px;margin-top:16px}
+#listen #stats span{color:#a1bab5;font:600 11px/1.5 var(--mono);letter-spacing:.06em;display:block;text-transform:uppercase}
+#listen #stats strong{font:500 19px/1.6 var(--mono);letter-spacing:-.04em}
+@media(max-width:870px){
+ #listen{padding:18px}
+ #listen .selection{width:100%}
+ #listen .pick{gap:10px}
+ #listen .settings{justify-content:space-between;width:100%}
+ #listen #stats strong{font-size:16px}
+ #listen canvas{height:180px}
+}
+@media(max-width:620px){
+ #listen{padding:15px 12px}
+ #listen #stats{grid-template-columns:repeat(2,1fr);gap:9px}
+ #listen .takes{flex:1 1 100%}
+ #listen .takes button{flex:1;padding:8px 4px}
+ #listen #detail{font-size:14px}
+ #listen #seek{order:-1;flex-basis:100%;width:100%}
+ #listen .settings{gap:8px;flex-wrap:wrap}
+ #listen #volume{width:64px}
+ #listen #stats span{font-size:10px}
+ #listen #excerpt{width:100%}
+ #listen #ticks{font-size:10px}
+}
+</style>
+<div id="listen" role="region" aria-label="Audio comparison">
+  <div class="pick">
+    <div class="selection">
+      <button class="round" id="prev" aria-label="Previous engine or test">‹</button>
+      <button class="round" id="next" aria-label="Next engine or test">›</button>
+      <select id="tracks" aria-label="Engine or test"></select>
+    </div>
+    <select id="excerpt" aria-label="Excerpt"></select>
+    <div class="takes" role="group" aria-label="Switch version"></div>
+  </div>
+  <p id="detail"></p>
+  <div id="plot" title="Click to seek"><canvas id="chart" width="1160" height="290" aria-label="Waveform and log-frequency spectrogram"></canvas><i id="cursor"></i></div>
+  <div id="ticks"></div>
+  <div class="transport">
+    <div class="clock"><button id="play">▶ Play</button><span id="time"></span></div>
+    <input id="seek" type="range" min="0" step="any" value="0" aria-label="Seek in seconds">
+    <div class="settings">
+      <label><input type="checkbox" id="loop"> Loop</label>
+      <label>Volume <input id="volume" type="range" min="0" max="1" step="0.01" value="0.45"></label>
+      <a id="save" download>Save WAV ↓</a>
+    </div>
+  </div>
+  <div id="stats" aria-live="polite"></div>
+</div>
+<script>
+(() => {
+  const groups = @@GROUPS@@;
+  const $ = id => document.getElementById(id);
+  const tracks = $('tracks'), excerpt = $('excerpt'), tabs = $('listen').querySelector('.takes');
+  const ctxRate = 48000, fade = .012;
+  let context, master, clip, takes, version, duration, session, frame, position = 0;
+  const group = () => groups[tracks.selectedIndex];
+
+  // Decode only the selected comparison, synchronously and before pressing Play.
+  function prepare(take) {
+    const binary = atob(take.wav);
+    const bytes = new Uint8Array(binary.length);
+    for (let i=0; i<bytes.length; ++i) bytes[i] = binary.charCodeAt(i);
+    const pcm = new DataView(bytes.buffer, 44);
+    const buffer = new AudioBuffer({length:take.frames, numberOfChannels:take.channels, sampleRate:ctxRate});
+    for (let ch = 0; ch < take.channels; ++ch) {
+      const y = buffer.getChannelData(ch);
+      for (let i=0; i<y.length; ++i) y[i] = pcm.getInt16((i*take.channels+ch)*2, true)/32768;
+    }
+    const url = URL.createObjectURL(new Blob([bytes], {type:'audio/wav'}));
+    return {...take, buffer, url, raster:spectrum(take.spec)};
+  }
+
+  function time() {
+    if (!session) return position;
+    const t = session.offset + Math.max(0, context.currentTime - session.start);
+    return $('loop').checked ? t % duration : Math.min(t, duration);
+  }
+
+  function sync() {
+    const t = time();
+    $('cursor').style.left = Math.min(99.8, t/duration*100)+'%';
+    $('seek').value = t;
+    $('time').textContent = t.toFixed(2)+' / '+duration.toFixed(2)+' s';
+    const label = session ? 'Ⅱ Pause' : '▶ Play';
+    if ($('play').textContent !== label) $('play').textContent = label;
+  }
+
+  function tick() {
+    sync();
+    if (session) frame = requestAnimationFrame(tick);
+  }
+
+  function stop(at) {
+    position = at;
+    if (session) {
+      const now = context.currentTime;
+      session.bus.gain.setTargetAtTime(0, now, .001);
+      for (const source of session.sources) source.stop(now+.006);
+      session = null;
+    }
+    cancelAnimationFrame(frame);
+    sync();
+  }
+
+  function start() {
+    if (!context) {
+      context = new AudioContext();
+      master = context.createGain();
+      master.gain.value = Number($('volume').value);
+      master.connect(context.destination);
+    }
+    context.resume().catch(error => {stop(time()); $('detail').textContent = error.message;});
+    if (position >= duration) position = 0;
+    const bus = context.createGain();
+    bus.connect(master);
+    const gains = takes.map((_,i) => {
+      const gain = context.createGain();
+      gain.gain.value = Number(i === version);
+      gain.connect(bus);
+      return gain;
+    });
+    const sources = takes.map((take,i) => {
+      const source = context.createBufferSource();
+      source.buffer = take.buffer;
+      source.loop = $('loop').checked;
+      source.connect(gains[i]);
+      return source;
+    });
+    const start = context.currentTime + .005;
+    if (position > 0) {
+      bus.gain.setValueAtTime(0, start);
+      bus.gain.linearRampToValueAtTime(1, start+.003);
+    }
+    session = {bus, gains, sources, start, offset:position, fadeEnd:start};
+    for (const source of sources) source.start(start, position);
+    sources[0].onended = () => {
+      bus.disconnect();
+      if (session?.sources !== sources) return;
+      session = null;
+      stop(duration);
+    };
+    tick();
+  }
+
+  // The transport and every source keep running. Linear gains sum to one,
+  // avoiding a level bump for correlated takes. Finish any in-flight ramp first.
+  function switchTo(i) {
+    if (i === version) return;
+    if (session) {
+      // Leave a render quantum plus scheduling headroom on busy devices.
+      const t = Math.max(context.currentTime+.012, session.fadeEnd);
+      session.fadeEnd = t + fade;
+      session.gains.forEach(({gain}, j) => {
+        gain.setValueAtTime(Number(j === version), t);
+        gain.linearRampToValueAtTime(Number(j === i), session.fadeEnd);
+      });
+    }
+    version = i;
+    display();
+  }
+
+  function seek(seconds) {
+    const playing = !!session;
+    stop(Math.min(duration, Math.max(0, seconds)));
+    if (playing && position < duration) start();
+  }
+
+  $('play').onclick = () => session ? stop(time()) : start();
+  $('volume').oninput = e => master?.gain.setTargetAtTime(Number(e.target.value), context.currentTime,.004);
+  $('seek').oninput = e => seek(Number(e.target.value));
+  $('plot').onclick = e => {
+    const r = $('plot').getBoundingClientRect();
+    seek((e.clientX-r.left)/r.width*duration);
+  };
+  $('loop').onchange = () => {
+    if (!session) return;
+    const now = context.currentTime;
+    if (now >= session.start) {
+      session.offset = (session.offset + now-session.start) % duration;
+      session.start = now;
+    }
+    for (const source of session.sources) source.loop = $('loop').checked;
+  };
+  function spectrum(encoded) {
+    const spect = atob(encoded);
+    const raster=document.createElement('canvas');raster.width=580;raster.height=108;
+    const off=raster.getContext('2d'), pix=off.createImageData(580,108);
+    const colors=[[7,19,23],[12,41,50],[18,83,88],[42,136,123],[146,200,150],[252,219,132],[255,242,213]];
+    for(let i=0;i<spect.length;i++){
+      const u=spect.charCodeAt(i)/255*(colors.length-1), k=Math.min(Math.floor(u),colors.length-2);
+      for(let j=0;j<3;j++)pix.data[4*i+j]=Math.round(colors[k][j]*(1-u+k)+colors[k+1][j]*(u-k));
+      pix.data[i*4+3]=255;
+    }
+    off.putImageData(pix,0,0);
+    return raster;
+  }
+
+  function chart(row) {
+    const c = $('chart'), ctx = c.getContext('2d'), w = c.width, h = c.height;
+    const samples = atob(row.wave);
+    // Fit quiet excerpts once across all versions. Never rescale on a switch.
+    const peak = Math.max(...takes.map(t => t.db[0] ?? -Infinity));
+    const zoom = clip.fit ? Math.min(16, 2 ** Math.floor(-peak/6.021)) : 1;
+    ctx.fillStyle = '#0a191e';
+    ctx.fillRect(0,0,w,h);
+    ctx.fillStyle = version===0 ? '#f1a787' : version===takes.length-1 ? '#abeed2' : '#f4dc90';
+    for (let i=0; i<samples.length; i++) {
+      const v = Math.max(.6, samples.charCodeAt(i)/255*35*zoom);
+      ctx.fillRect(w*i/samples.length,38-v,w/samples.length+.15,2*v);
+    }
+    ctx.drawImage(row.raster,0,78,w,h-78);
+   const scale=Math.max(1,880/c.getBoundingClientRect().width);
+   ctx.font='14px monospace';ctx.textBaseline='middle';
+   if (zoom > 1) {
+     ctx.save();
+     ctx.scale(scale,1);
+     ctx.fillStyle = '#0b1d24e0';
+     ctx.fillRect(0,0,39,21);
+     ctx.fillStyle = '#dbede7';
+     ctx.fillText('×'+zoom,6,11);
+     ctx.restore();
+   }
+   for(const [freq,label] of [[10000,'10 kHz'],[1000,'1 kHz'],[100,'100 Hz']]){
+     const y=78+(h-78)*Math.log(18000/freq)/Math.log(400);
+     ctx.fillStyle='#e9fffa36';ctx.fillRect(0,y,w,1);
+     ctx.save();ctx.scale(scale,1);ctx.fillStyle='#0b1d24e0';ctx.fillRect(0,y-11,66,22);ctx.fillStyle='#dbede7';ctx.fillText(label,6,y);ctx.restore();
+   }
+   $('ticks').replaceChildren();
+   for(let i=0;i<=4;i++){
+     const s=document.createElement('span');s.textContent=+(duration*i/4).toFixed(3)+' s';$('ticks').append(s);
+   }
+  }
+  function display() {
+    const row = takes[version];
+    [...tabs.children].forEach((b,i) => b.setAttribute('aria-pressed', String(i === version)));
+    $('save').href = row.url;
+    $('save').download = row.file;
+    const fmt = v => (v === null ? '−∞' : v.toFixed(2).replace('-', '−'))+' dBFS';
+    const metrics = [['Sample peak',fmt(row.db[0])], ['4× peak estimate',fmt(row.db[1])],
+                     ['Average level',fmt(row.db[2])],clip.stat || ['Audio',row.channels===1?'Mono · 48 kHz':'Stereo · 48 kHz']];
+    $('stats').replaceChildren(...metrics.map(([label,value],i) => {
+      const cell = document.createElement('div');
+      const key = document.createElement('span'), number = document.createElement('strong');
+      key.textContent = label;
+      number.textContent = value;
+      if (i === 1) number.style.color = row.db[1]>0 ? '#ffaf88' : '#acf3d0';
+      cell.append(key,number);
+      return cell;
+    }));
+    chart(row);
+    $('listen').dispatchEvent(new CustomEvent('comparison', {
+      detail:{id:group().id, label:row.label, clip:clip.title}
+    }));
+  }
+
+  function chooseClip() {
+    if (takes) stop(0);
+    const previous = takes?.[version].label;
+    for (const take of takes || []) URL.revokeObjectURL(take.url);
+    clip = group().clips[excerpt.selectedIndex];
+    takes = clip.versions.map(prepare);
+    version = takes.findIndex(take => take.label === previous);
+    if (version < 0) version = takes[0].label === 'Original' ? takes.length-1 : 0;
+    duration = takes[0].buffer.duration;
+    $('seek').max = duration;
+    $('detail').textContent = clip.note || '';
+    $('loop').checked = !!clip.loop;
+    tabs.replaceChildren(...takes.map((take,i) => {
+      const button = document.createElement('button');
+      button.textContent = take.label;
+      button.onclick = () => switchTo(i);
+      return button;
+    }));
+    tabs.style.display = takes.length > 1 ? '' : 'none';
+    display();
+    sync();
+  }
+
+  function chooseGroup(i) {
+    const requested = clip?.title;
+    tracks.selectedIndex = (i+groups.length)%groups.length;
+    excerpt.replaceChildren(...group().clips.map(c => new Option(c.title)));
+    excerpt.hidden = group().clips.length < 2;
+    excerpt.selectedIndex = Math.max(0, group().clips.findIndex(c => c.title === requested));
+    chooseClip();
+  }
+  groups.forEach((g,i) => tracks.add(new Option(g.title, g.id ?? i)));
+  tracks.onchange = () => chooseGroup(tracks.selectedIndex);
+  excerpt.onchange = chooseClip;
+  $('prev').onclick = () => chooseGroup(tracks.selectedIndex-1);
+  $('next').onclick = () => chooseGroup(tracks.selectedIndex+1);
+  document.addEventListener('click', e => {
+    const button = e.target.closest('[data-cue]');
+    if (!button) return;
+    const i = groups.findIndex(g => g.id === button.dataset.cue);
+    if (i < 0) return;
+    chooseGroup(i);
+    $('listen').scrollIntoView();
+    $('play').focus({preventScroll:true});
+  });
+  document.addEventListener('keydown', e => {
+    if (e.altKey || e.metaKey || e.ctrlKey || e.target.closest('input,select,textarea,[contenteditable]')) return;
+    if (e.code==='Space' && !e.target.closest('button,a')) {
+      e.preventDefault();
+      if (!e.repeat) $('play').click();
+    }
+    if (/^[1-9]$/.test(e.key) && Number(e.key) <= takes.length) switchTo(Number(e.key)-1);
+  });
+  window.addEventListener('resize', () => chart(takes[version]));
+  chooseGroup(0);
+})();
+</script>
