@@ -32,6 +32,29 @@ STATE_JS = """() => {
 }"""
 
 
+def check_cam(pg):
+    """The B18C5 has two profiles specified at a reference lift."""
+    original = pg.evaluate('() => __app.header.spec.cam')
+    pg.evaluate("""() => {
+      const slider = document.getElementById('wsCam');
+      slider.value = '12';
+      for (const name of ['input', 'change']) slider.dispatchEvent(new Event(name));
+    }""")
+    pg.wait_for_function('() => !__app.busy && __app.engine.frame && __app.header.spec.cam.at_lift === 0',
+                         timeout=10000)
+    assert pg.evaluate("""() => {
+      const preset = __app.presets.find(p => p.name === __app.name);
+      return ['cam', 'cam_high'].every(k => {
+        const base = preset[k + '_seat'], edit = __app.header.spec[k];
+        return ['ivo', 'evc'].every(f => Math.abs(edit[f] - base[f] - 12) < 1e-6) &&
+               ['ivc', 'evo', 'in_lift', 'ex_lift'].every(f => base[f] === edit[f]);
+      });
+    }"""), 'overlap must change on both cam profiles'
+    pg.evaluate("() => document.getElementById('wsReset').click()")
+    pg.wait_for_function('() => !__app.busy && __app.header.spec.cam.at_lift !== 0', timeout=10000)
+    assert pg.evaluate('() => __app.header.spec.cam') == original, 'reset must restore the original cam'
+
+
 def try_engine(browser, base, e):
     """Returns None on success, or (engine, what happened, console errors)."""
     pg = browser.new_page(viewport={'width': 1280, 'height': 720})
@@ -48,13 +71,15 @@ def try_engine(browser, base, e):
         pg.click('#btnStart')
         pg.wait_for_timeout(900)
         st = pg.evaluate(STATE_JS)
+        if e == 'honda_b18c5' and st['frame']:
+            check_cam(pg)
         if PAGES and f'/e/{e}/' not in pg.url:
             errs.append(f'address moved to {pg.url}')
         if st['name'] != e or not st['frame'] or not st['finite'] or errs:
             return (e, st, errs[:2])
         return None
     except Exception as x:  # report whatever went wrong
-        return (e, type(x).__name__, errs[:2])
+        return (e, type(x).__name__, [str(x)[:200], *errs[:2]])
     finally:
         pg.close()
 
@@ -72,7 +97,7 @@ else:
     if s.connect_ex(('127.0.0.1', port)) == 0:
         sys.exit(f'port {port} is in use')
     s.close()
-    srv = subprocess.Popen([sys.executable, '-m', 'http.server', str(port), '--bind', '127.0.0.1'], cwd=ROOT,
+    srv = subprocess.Popen([sys.executable, 'tools/serve.py', str(port)], cwd=ROOT,
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     time.sleep(0.8)
     base = f'http://127.0.0.1:{port}/live/'
@@ -84,7 +109,7 @@ try:
     with sync_playwright() as pw:
         b = pw.chromium.launch(headless=True, args=['--autoplay-policy=no-user-gesture-required', '--use-angle=metal'],
                                **({"executable_path": exe[-1]} if exe else {}))
-        for e in ids:
+        for index, e in enumerate(ids, 1):
             failed = None
             for attempt in range(3):
                 failed = try_engine(b, base, e)
@@ -93,6 +118,8 @@ try:
                     break
             if failed:
                 bad.append(failed)
+            if failed or index % 10 == 0:
+                print(f'{index}/{len(ids)} through {e}, failures {len(bad)}', flush=True)
         b.close()
 finally:
     if srv:

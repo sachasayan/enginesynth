@@ -2,6 +2,33 @@
 
 use std::io::Write;
 
+pub const RATE: u32 = 48_000;
+
+/// Stereo-linked power follower shared by the live and offline level controls.
+#[derive(Clone)]
+pub struct Level {
+    power: f64,
+    attack: f64,
+    release: f64,
+}
+
+impl Default for Level {
+    fn default() -> Self {
+        let alpha = |tau: f64| 1.0 - (-1.0 / (tau * RATE as f64)).exp();
+        Self { power: 0.0, attack: alpha(0.010), release: alpha(0.250) }
+    }
+}
+
+impl Level {
+    #[inline]
+    pub fn rms(&mut self, l: f64, r: f64) -> f64 {
+        let e = 0.5 * (l * l + r * r);
+        let alpha = if e > self.power { self.attack } else { self.release };
+        self.power += (e - self.power) * alpha;
+        self.power.sqrt()
+    }
+}
+
 pub struct Decim {
     taps: Vec<f64>,
     buf: Vec<f64>,
@@ -12,6 +39,7 @@ pub struct Decim {
 
 impl Decim {
     pub fn new(k: usize) -> Self {
+        assert!(k > 0);
         let m = 24 * k;
         let n = 2 * m + 1;
         let fc = 0.45 / k as f64; // cycles per input sample
@@ -19,8 +47,13 @@ impl Decim {
         let mut sum = 0.0;
         for i in 0..n {
             let x = i as f64 - m as f64;
-            let sinc = if x == 0.0 { 2.0 * fc } else { (2.0 * std::f64::consts::PI * fc * x).sin() / (std::f64::consts::PI * x) };
-            let w = 0.42 - 0.5 * (2.0 * std::f64::consts::PI * i as f64 / (n - 1) as f64).cos() + 0.08 * (4.0 * std::f64::consts::PI * i as f64 / (n - 1) as f64).cos();
+            let sinc = if x == 0.0 {
+                2.0 * fc
+            } else {
+                (2.0 * std::f64::consts::PI * fc * x).sin() / (std::f64::consts::PI * x)
+            };
+            let w = 0.42 - 0.5 * (2.0 * std::f64::consts::PI * i as f64 / (n - 1) as f64).cos()
+                + 0.08 * (4.0 * std::f64::consts::PI * i as f64 / (n - 1) as f64).cos();
             taps[i] = sinc * w;
             sum += taps[i];
         }
@@ -34,7 +67,10 @@ impl Decim {
     pub fn push(&mut self, x: f64) -> Option<f64> {
         let n = self.buf.len();
         self.buf[self.pos] = x;
-        self.pos = (self.pos + 1) % n;
+        self.pos += 1;
+        if self.pos == n {
+            self.pos = 0;
+        }
         self.phase += 1;
         if self.phase < self.k {
             return None;
@@ -42,10 +78,12 @@ impl Decim {
         self.phase = 0;
         let mut acc = 0.0;
         let (a, b) = self.buf.split_at(self.pos);
-        let mut ti = 0;
-        for v in b.iter().chain(a.iter()) {
-            acc += v * self.taps[ti];
-            ti += 1;
+        let (first, last) = self.taps.split_at(b.len());
+        for (v, tap) in b.iter().zip(first) {
+            acc += v * tap;
+        }
+        for (v, tap) in a.iter().zip(last) {
+            acc += v * tap;
         }
         Some(acc)
     }
@@ -77,7 +115,7 @@ pub fn write_wav16(path: &std::path::Path, channels: u16, rate: u32, data: &[f32
         let v = (s.clamp(-1.0, 1.0) * 32767.0).round() as i16;
         w.write_all(&v.to_le_bytes())?;
     }
-    Ok(())
+    w.flush()
 }
 
 /// Interleaved 32-bit float (pascals at the microphone, for the stems).
@@ -87,5 +125,5 @@ pub fn write_wav_f32(path: &std::path::Path, channels: u16, rate: u32, data: &[f
     for &s in data {
         w.write_all(&s.to_le_bytes())?;
     }
-    Ok(())
+    w.flush()
 }

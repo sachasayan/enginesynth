@@ -1,8 +1,45 @@
 //! Quasi-1D compressible flow in a pipe of varying cross-section.
 //! Finite volume, MUSCL-Hancock reconstruction, HLLC fluxes, wall friction and heat transfer.
 
+use crate::acoustics::{Liner, Wall};
 use crate::gas::*;
 use crate::prof::{self, cat, cnt};
+
+// Keep each pair of Wasm SIMD lanes together. LLVM otherwise branches in the
+// limiter and extracts both lanes for each f64::max/min. The bounds here
+// are finite constants. An unordered comparison selects the bound, just as
+// max/min do for NaN. Keep the native solver on its original instructions.
+const WASM_SIMD: bool = cfg!(all(target_arch = "wasm32", target_feature = "simd128"));
+
+#[inline(always)]
+fn pick(ok: bool, a: f64, b: f64) -> f64 {
+    if WASM_SIMD {
+        let mask = 0u64.wrapping_sub(ok as u64);
+        f64::from_bits((mask & a.to_bits()) | (!mask & b.to_bits()))
+    } else if ok {
+        a
+    } else {
+        b
+    }
+}
+
+#[inline(always)]
+fn floor(v: f64, bound: f64) -> f64 {
+    if WASM_SIMD {
+        if v > bound { v } else { bound }
+    } else {
+        v.max(bound)
+    }
+}
+
+#[inline(always)]
+fn ceiling_zero(v: f64) -> f64 {
+    if WASM_SIMD {
+        if v < 0.0 { v } else { 0.0 }
+    } else {
+        v.min(0.0)
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum End {
@@ -189,6 +226,9 @@ pub struct Pipe {
     pub wave: Option<Box<crate::wave::WavePipe>>,
     /// muffler exit loss coefficient for this pipe on characteristics (None: the default)
     pub muffler_zeta: Option<f64>,
+    liner: Vec<Liner>,
+    wall: Option<Wall>,
+    liner_omega: f64,
     secs: Vec<Sec>,
     t_init: f64,
     pub smax_seen: f64,
@@ -251,6 +291,22 @@ impl Pipe {
         }
         let vol: Vec<f64> = area.iter().map(|a| a * dx).collect();
         let rho0 = P_ATM / (R_GAS * t_init);
+        // Match the characteristic solver's high-friction chamber marker.
+        // Only packed cells carry a relaxation state. Plain pipes stay cheap.
+        let mut liner = Vec::new();
+        let mut liner_omega = 0.0;
+        if fric.iter().any(|&f| f >= 0.1) {
+            liner_omega = std::f64::consts::TAU * crate::acoustics::absorb_hz();
+            let coeff = crate::acoustics::packing_coefficient();
+            if liner_omega > 0.0 && coeff > 0.0 {
+                let c = (GAMMA * R_GAS * t_init).sqrt();
+                for i in 0..n {
+                    if fric[i] >= 0.1 {
+                        liner.push(Liner::new(i, coeff / dia[i], rho0, c, liner_omega));
+                    }
+                }
+            }
+        }
         let inv_vol: Vec<f64> = vol.iter().map(|v| 1.0 / v).collect();
         let fric_2d: Vec<f64> = fric.iter().zip(&dia).map(|(f, d)| f / (2.0 * d)).collect();
         let four_d: Vec<f64> = dia.iter().map(|d| 4.0 / d).collect();
@@ -283,6 +339,9 @@ impl Pipe {
             s32: None,
             wave: None,
             muffler_zeta: None,
+            liner,
+            wall: crate::wave::kirchhoff_on().then(|| Wall::new(t_init, rho0, n)),
+            liner_omega,
             secs: secs.to_vec(),
             t_init,
             smax_seen: 0.0,
@@ -311,14 +370,18 @@ impl Pipe {
 
     /// Switch this pipe to the characteristic (delay-line) solver.
     pub fn make_wave(&mut self) {
-        let mut wp = Box::new(match self.muffler_zeta {
-            Some(z) => crate::wave::WavePipe::new_with(&self.secs, self.t_init, self.t_wall, z),
-            None => crate::wave::WavePipe::new(&self.secs, self.t_init, self.t_wall),
-        });
+        self.make_wave_at_rate(f64::INFINITY);
+    }
+
+    pub(crate) fn make_wave_at_rate(&mut self, rate: f64) {
+        let zeta = self.muffler_zeta.unwrap_or(crate::wave::MUFFLER_ZETA);
+        let mut wp = Box::new(crate::wave::WavePipe::at_rate(&self.secs, self.t_init, self.t_wall, zeta, rate));
         if std::env::var("ENGSIM_WAVE_TRACE").map(|v| v == self.name).unwrap_or(false) {
             let path = std::env::var("ENGSIM_WAVE_TRACE_FILE").unwrap_or_else(|_| "wave_trace.bin".into());
             wp.trace = Some(std::io::BufWriter::new(std::fs::File::create(path).unwrap()));
         }
+        self.wall = None;
+        self.liner = Vec::new(); // the wave path applies its own crossing loss
         self.wave = Some(wp);
     }
 
@@ -402,11 +465,7 @@ impl Pipe {
                 fn lim(a: f64, b: f64) -> f64 {
                     let pr = a * b;
                     let v = 2.0 * pr / (a + b);
-                    if pr > 0.0 {
-                        v
-                    } else {
-                        0.0
-                    }
+                    pick(pr > 0.0, v, 0.0)
                 }
                 if self.recon == 1 {
                     // Third-order upwind-biased face values (kappa = 1/3) with Koren's limiter:
@@ -454,12 +513,12 @@ impl Pipe {
                         let (a_r, a_p) = (r_ - 0.5 * dr, p_ - 0.5 * dp);
                         let (b_r, b_p) = (r_ + 0.5 * dr, p_ + 0.5 * dp);
                         let ok = (a_r > 0.0) & (a_p > 0.0) & (b_r > 0.0) & (b_p > 0.0);
-                        lr[i] = if ok { a_r } else { cr };
-                        lu[i] = if ok { u_ - 0.5 * du } else { cu };
-                        lp[i] = if ok { a_p } else { cp };
-                        rr[i] = if ok { b_r } else { cr };
-                        ru[i] = if ok { u_ + 0.5 * du } else { cu };
-                        rp[i] = if ok { b_p } else { cp };
+                        lr[i] = pick(ok, a_r, cr);
+                        lu[i] = pick(ok, u_ - 0.5 * du, cu);
+                        lp[i] = pick(ok, a_p, cp);
+                        rr[i] = pick(ok, b_r, cr);
+                        ru[i] = pick(ok, u_ + 0.5 * du, cu);
+                        rp[i] = pick(ok, b_p, cp);
                     }
                 }
                 for &i in &[0, n - 1] {
@@ -488,9 +547,9 @@ impl Pipe {
                     let (ipl, ipr) = (1.0 / pl, 1.0 / pr);
                     let al = (GAMMA * pl * idl).sqrt();
                     let ar = (GAMMA * pr * idr).sqrt();
-                    let ps = (0.5 * (pl + pr) - 0.125 * (ur - ul) * (dl + dr) * (al + ar)).max(0.0);
-                    let ql = (1.0 + kq * (ps * ipl - 1.0)).max(1.0).sqrt();
-                    let qr = (1.0 + kq * (ps * ipr - 1.0)).max(1.0).sqrt();
+                    let ps = floor(0.5 * (pl + pr) - 0.125 * (ur - ul) * (dl + dr) * (al + ar), 0.0);
+                    let ql = floor(1.0 + kq * (ps * ipl - 1.0), 1.0).sqrt();
+                    let qr = floor(1.0 + kq * (ps * ipr - 1.0), 1.0).sqrt();
                     let sl = ul - al * ql;
                     let sr = ur + ar * qr;
                     let ml = dl * (sl - ul);
@@ -507,12 +566,17 @@ impl Pipe {
                     let mm = if left { ml } else { mr };
                     let s = if left { sl } else { sr };
                     let id = if left { idl } else { idr };
-                    let sc = if left { sl.min(0.0) } else { sr.max(0.0) };
+                    let sc = if left { ceiling_zero(sl) } else { floor(sr, 0.0) };
                     let c = mm / (s - ss);
                     f0[i] = d * u + sc * (c - d);
                     f1[i] = d * u * u + pq + sc * (c * ss - d * u);
                     f2[i] = u * (e + pq) + sc * (c * (e * id + (ss - u) * (ss + pq / mm)) - e);
-                    sp[i] = (-sl).max(sr);
+                    // Unlike the constant floors, either operand here can be NaN.
+                    sp[i] = if WASM_SIMD {
+                        if -sl > sr || sr.is_nan() { -sl } else { sr }
+                    } else {
+                        (-sl).max(sr)
+                    };
                 }
             }
             (pt, t2)
@@ -570,12 +634,12 @@ impl Pipe {
             for i in 0..n {
                 let (a0, a1) = (af0[i], af1[i]);
                 let inv = dt * iv[i];
-                let rho = (rho_a[i] + inv * (a0 * g0a[i] - a1 * g0b[i])).max(1e-4);
+                let rho = floor(rho_a[i] + inv * (a0 * g0a[i] - a1 * g0b[i]), 1e-4);
                 let mom = mom_a[i] + inv * (a0 * g1a[i] - a1 * g1b[i] + pp[i] * (a1 - a0));
                 let ene = ene_a[i] + inv * (a0 * g2a[i] - a1 * g2b[i]);
                 let irho = 1.0 / rho;
                 let u = mom * irho;
-                let mut eint = (ene - 0.5 * rho * u * u).max(250.0);
+                let mut eint = floor(ene - 0.5 * rho * u * u, 250.0);
                 let un = u / (1.0 + dt * f2d[i] * u.abs());
                 eint += 0.5 * rho * (u * u - un * un);
                 let rcv = rho * CV;
@@ -589,6 +653,12 @@ impl Pipe {
                 mom_a[i] = rho * un;
                 ene_a[i] = rcv * tn + 0.5 * rho * un * un;
             }
+        }
+        if let Some(wall) = &mut self.wall {
+            wall.step(dt, &self.four_d, &self.rho, &mut self.mom, &mut self.ene);
+        }
+        for cell in &mut self.liner {
+            cell.step(dt * self.liner_omega, &self.rho, &mut self.mom, &mut self.ene);
         }
         let pt = prof::lap(cat::GRID_UPDATE, pt);
         if let (Some(a), Some(b), Some(c), Some(d)) = (t0, t1, t2, t3) {

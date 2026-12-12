@@ -1,4 +1,5 @@
 //! engsim: engine sound from one-dimensional gas dynamics.
+mod acoustics;
 pub mod audio;
 pub mod boost;
 pub mod engine;
@@ -7,65 +8,49 @@ pub mod live;
 pub mod pipe;
 pub mod prof;
 pub mod spec;
+pub mod telemetry;
 pub mod turbo;
 pub mod wave;
 
 use engine::{Mode, Quality, System};
 
 pub fn quality(name: &str) -> Quality {
-    // Experiments, off unless asked for:
-    // "<name>+f" = grid pipes reconstruct and compute fluxes in 32-bit floats (state stays 64-bit)
-    if let Some(base) = name.strip_suffix("+f") {
-        let mut q = quality(base);
-        q.f32 = true;
-        return q;
-    }
-    // "<name>+m" = cheaper transcendental functions in the cylinder model (cube root, Woschni powers)
-    if let Some(base) = name.strip_suffix("+m") {
-        let mut q = quality(base);
-        q.fast_math = true;
-        return q;
-    }
-    // "<name>+r" = open-end radiation solve warm-started with the last solve's slope
-    if let Some(base) = name.strip_suffix("+r") {
-        let mut q = quality(base);
-        q.rad_fast = true;
-        return q;
-    }
-    // "<name>+k" = same grid with third-order reconstruction
-    if let Some(base) = name.strip_suffix("+k") {
-        let mut q = quality(base);
-        q.recon = 1;
-        return q;
-    }
-    // "<name>+w" = pipes without a valve on them are solved along characteristics (wave.rs)
-    if let Some(base) = name.strip_suffix("+w") {
-        let mut q = quality(base);
-        q.wave = true;
-        return q;
-    }
-    // "<name>+W" = as +w, and intake runners too
-    if let Some(base) = name.strip_suffix("+W") {
-        let mut q = quality(base);
-        q.wave = true;
-        q.wave_runners = true;
-        return q;
-    }
-    // experiment hook: "m<rate-kHz>c<cfl>" e.g. m96c0.6 = matched grids at 96 kHz, CFL 0.6
-    if let Some(rest) = name.strip_prefix('m') {
-        if let Some((r, c)) = rest.split_once('c') {
-            if let (Ok(r), Ok(c)) = (r.parse::<f64>(), c.parse::<f64>()) {
-                return Quality { rate: r * 1000.0, dx_ex: 0.0, dx_in: 0.0, matched_cfl: c, recon: 0, wave: false, wave_runners: false, f32: false, fast_math: false, rad_fast: false };
-            }
-        }
-    }
-    match name {
+    try_quality(name).unwrap_or_else(|| try_quality("draft").unwrap())
+}
+
+/// A renderer should reject a misspelled quality instead of silently changing
+/// the rate or pipe solver. Other callers retain the historical draft fallback.
+pub fn try_quality(name: &str) -> Option<Quality> {
+    let mut parts = name.split('+');
+    let mut q = match parts.next()? {
         "final" => Quality { rate: 192_000.0, dx_ex: 0.008, dx_in: 0.005, matched_cfl: 0.0, recon: 0, wave: false, wave_runners: false, f32: false, fast_math: false, rad_fast: false },
         // grids matched to each pipe's gas, for real-time use
         "live96" => Quality { rate: 96_000.0, dx_ex: 0.0, dx_in: 0.0, matched_cfl: 0.88, recon: 0, wave: false, wave_runners: false, f32: false, fast_math: false, rad_fast: false },
         "live48" => Quality { rate: 48_000.0, dx_ex: 0.0, dx_in: 0.0, matched_cfl: 0.88, recon: 0, wave: false, wave_runners: false, f32: false, fast_math: false, rad_fast: false },
-        _ => Quality { rate: 96_000.0, dx_ex: 0.016, dx_in: 0.010, matched_cfl: 0.0, recon: 0, wave: false, wave_runners: false, f32: false, fast_math: false, rad_fast: false },
+        "" | "draft" => Quality { rate: 96_000.0, dx_ex: 0.016, dx_in: 0.010, matched_cfl: 0.0, recon: 0, wave: false, wave_runners: false, f32: false, fast_math: false, rad_fast: false },
+        // Experiment hook: m96c0.6 = matched grids at 96 kHz, CFL 0.6.
+        base => {
+            let (r, c) = base.strip_prefix('m')?.split_once('c')?;
+            let rate = r.parse::<f64>().ok()? * 1000.0;
+            let matched_cfl = c.parse::<f64>().ok()?;
+            if !rate.is_finite() || rate <= 0.0 || !matched_cfl.is_finite() || matched_cfl <= 0.0 {
+                return None;
+            }
+            Quality { rate, dx_ex: 0.0, dx_in: 0.0, matched_cfl, recon: 0, wave: false, wave_runners: false, f32: false, fast_math: false, rad_fast: false }
+        }
+    };
+    for flag in parts {
+        match flag {
+            "f" => q.f32 = true,       // 32-bit grid fluxes, 64-bit state
+            "m" => q.fast_math = true, // cheaper cylinder maths
+            "r" => q.rad_fast = true,  // warm-start radiation solve
+            "k" => q.recon = 1,        // third-order reconstruction
+            "w" => q.wave = true,      // characteristics away from valves
+            "W" => { q.wave = true; q.wave_runners = true; }
+            _ => return None,
+        }
     }
+    Some(q)
 }
 
 /// Speed test callable from WebAssembly: run `samples` inner-rate steps of preset number

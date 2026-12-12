@@ -225,9 +225,26 @@ pub fn orifice_mdot(cda: f64, p_up: f64, t_up: f64, p_dn: f64) -> f64 {
     cda * p_up / (R_GAS * t_up).sqrt() * f
 }
 
+/// Equilibrium mass for an enthalpy transfer with fixed upstream temperature.
+/// Both sides see the same transfer. A fixed *fraction* of equilibrium per
+/// step behaves like a resistance proportional to dt when the flow is stiff.
+#[inline(always)]
+pub fn exchange_mass(request: f64, dp: f64, t_up: f64, va: f64, vb: f64) -> f64 {
+    let equilibrium = dp / (GAMMA * R_GAS * t_up * (1.0 / va + 1.0 / vb));
+    request.min(equilibrium).max(0.0)
+}
+
 /// Small deterministic RNG (xorshift64*).
 pub struct Rng(pub u64);
 impl Rng {
+    /// SplitMix64 finalizer. Give each independent process its own sequence.
+    pub fn stream(seed: u64, index: usize) -> Self {
+        let mut z = seed.wrapping_add(0x9e3779b97f4a7c15_u64.wrapping_mul(index as u64 + 1));
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d049bb133111eb);
+        Self((z ^ (z >> 31)).max(1))
+    }
+
     #[inline]
     pub fn uniform(&mut self) -> f64 {
         self.0 ^= self.0 >> 12;

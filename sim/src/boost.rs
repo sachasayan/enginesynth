@@ -127,8 +127,7 @@ fn exchange(pk: &mut Pocket, vol: &mut Volume, cda: f64, dt: f64) -> f64 {
     let (pv, tv) = (vol.p(), vol.t());
     if pv > pp {
         let mut dm = orifice_mdot(cda, pv, tv, pp) * dt;
-        let dm_eq = (pv - pp) / (GAMMA * R_GAS * tv * (1.0 / vol.v + 1.0 / pk.v));
-        dm = dm.min(0.5 * dm_eq).min(0.3 * vol.m).max(0.0);
+        dm = exchange_mass(dm, pv - pp, tv, vol.v, pk.v).min(0.3 * vol.m);
         let h = CP * tv;
         pk.m += dm;
         pk.e += dm * h;
@@ -137,8 +136,7 @@ fn exchange(pk: &mut Pocket, vol: &mut Volume, cda: f64, dt: f64) -> f64 {
         dm
     } else {
         let mut dm = orifice_mdot(cda, pp, tp, pv) * dt;
-        let dm_eq = (pp - pv) / (GAMMA * R_GAS * tp * (1.0 / vol.v + 1.0 / pk.v));
-        dm = dm.min(0.5 * dm_eq).min(0.3 * pk.m).max(0.0);
+        dm = exchange_mass(dm, pp - pv, tp, vol.v, pk.v).min(0.3 * pk.m);
         let h = CP * tp;
         pk.m -= dm;
         pk.e -= dm * h;
@@ -157,8 +155,7 @@ pub fn orifice_between(vols: &mut [Volume], a: usize, b: usize, cda: f64, dt: f6
     let (pb, tb, vb) = (vols[b].p(), vols[b].t(), vols[b].v);
     let (pu, tu, pd, sign) = if pa >= pb { (pa, ta, pb, 1.0) } else { (pb, tb, pa, -1.0) };
     let mut dm = orifice_mdot(cda, pu, tu, pd) * dt;
-    let dm_eq = (pu - pd) / (GAMMA * R_GAS * tu * (1.0 / va + 1.0 / vb));
-    dm = dm.min(0.5 * dm_eq);
+    dm = exchange_mass(dm, pu - pd, tu, va, vb);
     let h = CP * tu;
     let dm_ab = sign * dm;
     let mut q = 0.0;
@@ -210,13 +207,17 @@ impl Blower {
         let v_p = g.displacement / n as f64;
         let v_min = g.carry * v_p;
         let vi = if g.kind_screw { g.vi.max(1.0) } else { 1.0 };
-        // Filling over one lobe pitch, with the inlet port shutting over the next quarter pitch
+        // Filling over a stroke, with the inlet port shutting over the next quarter stroke
         // (after the pocket has stopped growing, so it is not drawn below inlet pressure);
-        // discharge over the last lobe pitch; the outlet opening over the helix twist (at least
+        // discharge over the final stroke; the outlet opening over the helix twist (at least
         // 15 degrees, and for a twin-screw leaving at least half the sealed stretch to compress in).
-        let f_end = pitch;
-        let i_close = f_end + 0.25 * pitch;
-        let d_start = TAU - pitch;
+        // Two full 180-degree strokes would leave no sealed or opening
+        // interval. Bound the stroke arc, keeping the true pocket spacing
+        // and swept volume. Reserve at least a tenth-turn between ports.
+        let stroke_arc = pitch.min(0.4 * TAU);
+        let f_end = stroke_arc;
+        let i_close = f_end + 0.25 * stroke_arc;
+        let d_start = TAU - stroke_arc;
         let room = if g.kind_screw { 0.5 } else { 1.0 } * (d_start - i_close);
         let ramp = (g.helix_deg.max(15.0) * PI / 180.0).min(room);
         let o_start = d_start - ramp;
@@ -234,7 +235,7 @@ impl Blower {
             o_start,
             ramp,
             d_start,
-            in_ramp: 0.1 * pitch,
+            in_ramp: 0.1 * stroke_arc,
             a_port: g.a_port,
             a_leak: g.a_leak,
             mech_eff: g.mech_eff,

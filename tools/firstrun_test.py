@@ -6,10 +6,10 @@ usage: firstrun_test.py [base-url] [--out dir] [--video] [--only 1440x900]
   --video  also record the 1440x900 run (webm; converted to mp4 when ffmpeg is installed)
 
 Runs, each in its own browser context (so nothing is remembered from the last):
-  first run at 1440x900, 1280x720 and 390x844 (touch): load, the ready screen (ghost keys, the ripple
+  first run at 1440x900, 1280x720 and 390x844 (touch): load, the ready screen (intro card, the ripple
     from the key), Space (or a tap) to start, the swell and the lights, the engine in Drive at rest,
     hold to pull away through automatic upshifts, the shift keys wake, E (manual), A (auto), coast
-    until the brake cue, S, the number row;
+    until the brake cue, S, keyboard throttle shortcuts;
   returning visitor: a second load in the same context shows no cues and everything lit;
   space audit: Space with the library drawer open and scrolled, a chip focused, a Workshop slider and
     checkbox focused, About open: no scroll, no click, no panel change, and the throttle rises;
@@ -46,7 +46,6 @@ SHOWN = """(sel) => { const e = document.querySelector(sel); if (!e) return null
 
 # a ghost is a key drawn as its bare outline in the bed (not woken yet): no slab under it
 GHOST = "(sel) => getComputedStyle(document.querySelector(sel)).boxShadow === 'none'"
-LITROW = "() => [...document.querySelectorAll('#pedal .num')].filter((c) => c.classList.contains('lit')).length"
 INTRO = "() => { const I = __app.scene.intro; return I ? { phase: I.phase, reveal: I.reveal, r: I.ripple[0], h: I.ripple[2], dEng: I.dEng, lift: I.lift } : null; }"
 
 results = []
@@ -82,6 +81,26 @@ def overlaps(page, sels):
     return bad, off
 
 
+def check_dashboard(page):
+    w = page.viewport_size['width']
+    brand, keys, sound = [page.evaluate(SHOWN, s) for s in ('#brand', '#kb', '#center')]
+    if w > 760:
+        check(brand['x'] > w / 2 and brand['x'] == keys['x'] == sound['x']
+              and brand['w'] == keys['w'] == sound['w'] and brand['y'] < keys['y'] < sound['y'],
+              'engine, controls and instruments form a single column on the right')
+    # Test the actual projection, including the lens offset, after the ignition transition.
+    x, y = page.evaluate("""() => {
+        const s = __app.scene, p = s.controls.target.clone().project(s.camera);
+        return [(1 + p.x) * innerWidth / 2, (1 - p.y) * innerHeight / 2];
+    }""")
+    if w > 760:
+        cx, cy = brand['x'] / 2, page.viewport_size['height'] / 2
+    else:
+        cx, cy = w / 2, (brand['y'] + brand['h'] + min(keys['y'], sound['y'])) / 2
+    check(abs(x - cx) < 3 and abs(y - cy) < 3, 'camera centred in the space beside the panels',
+          f'offset {x - cx:.1f}, {y - cy:.1f} px')
+
+
 def first_run(browser, w, h, touch, video=False):
     tag = f'{w}x{h}'
     print(f'\nfirst run at {tag}{" (touch)" if touch else ""}')
@@ -99,21 +118,24 @@ def first_run(browser, w, h, touch, video=False):
     page.wait_for_timeout(1300 if video else 700)
     fr = page.evaluate(FR)
     sp, tach, top = page.evaluate(SHOWN, '#btnStart'), page.evaluate(SHOWN, '#cluster'), page.evaluate(SHOWN, '#topright')
-    ghosts = [page.evaluate(GHOST, s_) for s_ in ['#pedal .num', '#btnDown', '#btnUp', '#btnAuto', '#btnBrake', '#btnMode']]
-    check(fr['stage'] == 'ready' and fr['cue'] == 'space' and sp['o'] == 1 and tach['o'] == 0 and top['o'] == 0 and page.evaluate('() => __app.scene.lit') == 0 and all(ghosts) and not page.evaluate(GHOST, '#btnStart'),
-          'ready screen: only the space bar is lit in a bed of ghost keys, the engine is dark', f"{fr['stage']}, cue {fr['cue']}, space {sp['o']}, tach {tach['o']}, ghosts {ghosts}")
+    check(fr['stage'] == 'ready' and fr['cue'] == 'space' and sp['o'] == 1 and tach['o'] == 0 and top['o'] == 0
+          and page.evaluate('() => __app.scene.lit') == 0 and page.locator('#dash').is_hidden()
+          and page.locator('#pitch #btnStart').is_visible(),
+          'ready screen shows Start inside the intro card and hides the dashboard', str(fr))
     # the heartbeat: one ripple leaves the point under the key and passes under the engine
     page.wait_for_function("() => { const I = __app.scene.intro; return I && I.phase === 'ready' && I.ripple[2] > 0.02 && I.ripple[0] > 0.45 * I.dEng && I.ripple[0] < 0.75 * I.dEng; }", timeout=15000)
     it = page.evaluate(INTRO)
     key = page.evaluate("() => { const S = __app, I = S.scene.intro, v = I.key.clone().project(S.scene.camera), r = document.getElementById('btnStart').getBoundingClientRect(); return [(v.x + 1) / 2 * innerWidth - (r.left + r.width / 2), (1 - v.y) / 2 * innerHeight - (r.top + r.height / 2)]; }")
     check(it['reveal'] >= 5 and abs(key[0]) < 6 and abs(key[1]) < 6, 'the floor has spread and its ripple starts under the key', f"ripple at {it['r']:.2f} m of {it['dEng']:.2f} to the engine, height {it['h']:.3f}; origin off the key centre by {key[0]:.1f}, {key[1]:.1f} px")
-    check(abs((sp['x'] + sp['w'] / 2) - w / 2) < 2 and sp['y'] > h * 0.75, 'the space bar is low and centred', f"centre x {sp['x'] + sp['w'] / 2}, top {sp['y']} of {h}")
     pt = page.evaluate(SHOWN, '#pitch')
     words = page.inner_text('#pitch')
-    # on a phone the words' box (with its veil) spans the top; their right padding keeps the text clear of About
-    bad, off = overlaps(page, ['#pitch', '#btnStart', '#kLetters', '#pedal'] + ([] if touch else ['#btnAbout']))
-    check(pt['o'] == 1 and pt['inView'] and not bad and 'Engine Synthesizer' in words and 'No recordings.' in words and 'locally on your CPU' in words and 'Time Stolen by Joel Johnson' in words,
-          'the loading screen says what this is (title, claim, note), clear of the keys', f"{pt['w']}x{pt['h']} at {pt['x']},{pt['y']}; overlaps {bad}")
+    bad, off = overlaps(page, ['#pitch', '#btnAbout'])
+    check(pt['o'] == 1 and pt['inView'] and not bad and 'Engine Synthesizer' in words and 'No recordings.' in words
+          and 'locally on your CPU' in words and 'Based on a project by Joel Johnson' in words,
+          'the intro fits on screen and leaves About clear', f"{pt}, overlaps {bad}")
+    check(touch or (abs(pt['y'] + pt['h'] / 2 - h / 2) < 2 and pt['x'] + pt['w'] < w / 2),
+          'desktop intro is centered vertically on the left', str(pt))
+    check(page.locator('#pitch .credit a[href="https://joeljohnson.com"], #note .credit a[href="https://joeljohnson.com"]').count() == 2, 'intro and About keep the project link')
     shot('1-ready')
     # start: Space on a keyboard, a tap on a touch screen
     if touch:
@@ -129,11 +151,12 @@ def first_run(browser, w, h, touch, video=False):
     check(it['phase'] == 'bloom' and lit < 0.9, 'the press sends one swell from the key; the lights are still coming up behind it', f"front at {it['r']:.2f} m, engine at {it['dEng']:.2f} m, lit {lit:.2f}")
     page.wait_for_timeout(250)
     sp2 = page.evaluate(SHOWN, '#btnStart')
-    check(sp2['x'] == sp['x'] and sp2['y'] == sp['y'] and sp2['w'] == sp['w'], 'the key that started the engine has not moved', f"{sp['x']},{sp['y']} -> {sp2['x']},{sp2['y']}")
+    check(sp2['inView'] and page.locator('#kb #btnStart').is_visible(),
+          'the start key becomes the dashboard throttle', str(sp2))
     page.wait_for_timeout(1500)
     st, fr = page.evaluate(ST), page.evaluate(FR)
     q = {s: page.evaluate(SHOWN, s)['o'] for s in ['#tach', '#btnStart', '#topright', '#center']}
-    ghosts = [page.evaluate(GHOST, s_) for s_ in ['#pedal .num', '#btnDown', '#btnUp', '#btnAuto', '#btnBrake', '#btnMode']]
+    ghosts = [page.evaluate(GHOST, s_) for s_ in ['#btnDown', '#btnUp', '#btnAuto', '#btnBrake', '#btnMode']]
     check(fr['stage'] == 'started' and st['lit'] == 1 and all(v == 1 for v in q.values()) and not any(ghosts) and not page.query_selector('.fr-quiet, .fr-noshift'),
           'started: engine lit and every key drawn in full: no ghosts, nothing dimmed, once the engine runs', f'{q}, ghosts {ghosts}')
     page.wait_for_function('() => __app.scene.intro === null', timeout=8000)
@@ -141,13 +164,14 @@ def first_run(browser, w, h, touch, video=False):
     st = page.evaluate(ST)
     check(st['thr'] == 0 and st['rpm'] > 300 and st['mode'] == 'drive' and st['auto'] and st['gear'] == 1 and st['speed'] < 0.3 and page.inner_text('#gear') == '1',
           'the engine starts in Drive, first gear, automatic, idling at rest with the throttle shut', f"throttle {st['thr']}, {round(st['rpm'])} rpm, gear {st['gear']}, {st['speed']:.2f} m/s")
-    check(page.evaluate(SHOWN, '#pitch')['o'] == 0 and page.evaluate(SHOWN, '#title')['o'] == 1, 'on start the words fade and the name is the small label top left')
+    check(page.evaluate(SHOWN, '#pitch')['o'] == 0 and page.evaluate(SHOWN, '#brand')['o'] == 1, 'on start the intro fades and the engine panel appears')
+    check_dashboard(page)
     shot('2-started')
     # first throttle: hold to the limiter
     if touch:
         # a real finger, through the browser's touch input (not a synthetic pointer event)
         cdp = ctx.new_cdp_session(page)
-        fx, fy = sp['x'] + sp['w'] * 0.5, sp['y'] + sp['h'] * 0.5
+        fx, fy = sp2['x'] + sp2['w'] * 0.5, sp2['y'] + sp2['h'] * 0.5
         hold = lambda: cdp.send('Input.dispatchTouchEvent', {'type': 'touchStart', 'touchPoints': [{'x': fx, 'y': fy, 'id': 1}]})
         lift = lambda: cdp.send('Input.dispatchTouchEvent', {'type': 'touchEnd', 'touchPoints': []})
     else:
@@ -157,10 +181,9 @@ def first_run(browser, w, h, touch, video=False):
     page.wait_for_timeout(350)
     st, fr = page.evaluate(ST), page.evaluate(FR)
     down = page.evaluate("() => document.getElementById('btnStart').classList.contains('down')")
-    row = page.evaluate(LITROW)
-    woke = not any(page.evaluate(GHOST, s_) for s_ in ['#pedal .num', '#btnBrake', '#btnMode', '#btnDown', '#btnAuto'])
-    check(st['thr'] > 0.8 and fr['stage'] == 'driving' and fr['cue'] is None and down and row == 10 and woke and 'fr-quiet' not in st['body'],
-          'first throttle: it pulls away, the space-bar cue stops, the key is down, the row is lit to 0, no key is a ghost', f"throttle {st['thr']:.2f}, {round(st['rpm'])} rpm, {st['speed']:.1f} m/s, stage {fr['stage']}")
+    woke = not any(page.evaluate(GHOST, s_) for s_ in ['#btnBrake', '#btnMode', '#btnDown', '#btnAuto'])
+    check(st['thr'] > 0.8 and fr['stage'] == 'driving' and fr['cue'] is None and down and woke and 'fr-quiet' not in st['body'],
+          'first throttle: it pulls away, the space-bar cue stops, the key is down, no key is a ghost', f"throttle {st['thr']:.2f}, {round(st['rpm'])} rpm, {st['speed']:.1f} m/s, stage {fr['stage']}")
     shot('3-throttle')
     wait_stage(page, 'cue-shift', timeout=40000)
     page.wait_for_timeout(700)
@@ -208,32 +231,21 @@ def first_run(browser, w, h, touch, video=False):
     check(not fr['brakeCue'] and fr['done'].get('brake') == 1 and st['speed'] < v0 - 3 and not page.query_selector('.teach'), 'braking slows the car and ends the cue for good', f"{v0 * 3.6:.0f} -> {st['speed'] * 3.6:.0f} km/h")
     page.wait_for_timeout(600)
     shot('8-end')
-    # part throttle on the number row: 5 lights the row to 5, 0 is full throttle
-    hold5 = (lambda: page.keyboard.down('Digit5')) if not touch else (lambda: cdp.send('Input.dispatchTouchEvent', {'type': 'touchStart', 'touchPoints': [{'x': nums['x'] + nums['w'] * 0.45, 'y': nums['y'] + nums['h'] / 2, 'id': 2}]}))
-    nums = page.evaluate(SHOWN, '#pedal')
-    hold5()
-    page.wait_for_timeout(700)
-    t5, row5 = page.evaluate(ST)['thr'], page.evaluate(LITROW)
-    shot('8a-row-half')
-    (lambda: page.keyboard.up('Digit5'))() if not touch else lift()
-    page.wait_for_timeout(500)
-    row0 = page.evaluate(LITROW)
+    check(page.locator('#pedal, .k-nums').count() == 0, 'no numbered throttle row')
     if not touch:
-        page.keyboard.down('Digit0'); page.wait_for_timeout(500)
-        t0, rowf = page.evaluate(ST)['thr'], page.evaluate(LITROW)
-        page.keyboard.up('Digit0'); page.wait_for_timeout(400)
-    else:
-        cdp.send('Input.dispatchTouchEvent', {'type': 'touchStart', 'touchPoints': [{'x': nums['x'] + nums['w'] * 0.95, 'y': nums['y'] + nums['h'] / 2, 'id': 3}]}); page.wait_for_timeout(500)
-        t0, rowf = page.evaluate(ST)['thr'], page.evaluate(LITROW)
-        lift(); page.wait_for_timeout(400)
-    check(abs(t5 - 0.5) < 0.03 and row5 == 5 and row0 == 0 and t0 > 0.95 and rowf == 10, 'number row: 5 holds half throttle and lights five keys; 0 is full throttle and lights all ten', f'5: throttle {t5:.2f}, {row5} lit; released {row0} lit; 0: throttle {t0:.2f}, {rowf} lit')
-    # one grid: the three wide keys of each row, the number row and the space bar share their left edge, and the legends their two lines
-    if not touch:
-        g = page.evaluate("() => { const r = (s) => document.querySelector(s).getBoundingClientRect(); const b = (s) => Math.round(r(s + ' i').bottom - r(s).bottom); return { left: ['#btnStart', '#pedal .num', '#btnDown', '#btnAuto'].map((s) => Math.round(r(s).left)), right: [Math.round(r('#btnStart').right), Math.round(r('#lever').right)], base: ['#btnDown', '#btnUp', '#btnAuto', '#btnBrake', '#btnMode'].map(b), w: ['#btnDown', '#gear', '#btnUp', '#btnAuto', '#btnBrake', '#btnMode'].map((s) => Math.round(r(s).width)) }; }")
+        for digit, expected in [('5', 0.5), ('0', 1.0)]:
+            page.keyboard.down('Digit' + digit)
+            page.wait_for_timeout(400)
+            actual = page.evaluate(ST)['thr']
+            page.keyboard.up('Digit' + digit)
+            page.wait_for_timeout(400)
+            check(abs(actual - expected) < 0.03 and page.evaluate(ST)['thr'] < 0.03,
+                  f'keyboard {digit} holds {expected:.0%} throttle and releases')
+        g = page.evaluate("() => { const r = (s) => document.querySelector(s).getBoundingClientRect(); const b = (s) => Math.round(r(s + ' i').bottom - r(s).bottom); return { left: ['#btnStart', '#btnDown', '#btnAuto'].map((s) => Math.round(r(s).left)), right: [Math.round(r('#btnStart').right), Math.round(r('#lever').right)], base: ['#btnDown', '#btnUp', '#btnAuto', '#btnBrake', '#btnMode'].map(b), w: ['#btnDown', '#gear', '#btnUp', '#btnAuto', '#btnBrake', '#btnMode'].map((s) => Math.round(r(s).width)) }; }")
         check(len(set(g['left'])) == 1 and abs(g['right'][0] - g['right'][1]) <= 1 and len(set(g['base'])) == 1 and max(g['w']) - min(g['w']) <= 1, 'deck: one grid (shared edges, equal key widths, legends on one baseline)', str(g))
     else:
         page.tap('#btnEngines'); page.wait_for_timeout(700); shot('8b-drawer'); page.tap('#brClose'); page.wait_for_timeout(300)
-    bad, off = overlaps(page, ['#cluster', '#kLetters', '#pedal', '#btnStart', '#center', '#brand', '#topright', '#btnWorkshop'])
+    bad, off = overlaps(page, ['#cluster', '#kLetters', '#btnStart', '#center', '#brand', '#topright'])
     check(not bad and not off, 'nothing overlaps or leaves the screen', f'overlap {bad}, off screen {off}')
     check(not logs, 'console clean', '; '.join(logs[:3]))
 
@@ -246,9 +258,9 @@ def first_run(browser, w, h, touch, video=False):
         (page.tap if touch else page.click)('#btnStart')
         page.wait_for_function('() => __app.started && __app.engine.frame', timeout=20000)
         page.wait_for_timeout(1300)
-        q = {s: page.evaluate(SHOWN, s)['o'] for s in ['#tach', '#btnStart', '#pedal', '#btnMode', '#btnBrake', '#topright', '#center']}
+        q = {s: page.evaluate(SHOWN, s)['o'] for s in ['#tach', '#btnStart', '#btnMode', '#btnBrake', '#topright', '#center']}
         st = page.evaluate(ST)
-        q['no ghosts'] = 1 if not any(page.evaluate(GHOST, s_) for s_ in ['#pedal .num', '#btnDown', '#btnAuto', '#btnBrake', '#btnMode']) else 0
+        q['no ghosts'] = 1 if not any(page.evaluate(GHOST, s_) for s_ in ['#btnDown', '#btnAuto', '#btnBrake', '#btnMode']) else 0
         check(not fr['active'] and fr['stage'] == 'off' and pulse == 'none' and all(v == 1 for v in q.values()) and 'fr-' not in st['body'] and not page.query_selector('.teach'),
               'returning visitor: no cues, everything lit', f"{fr}, {q}")
         shot('9-returning')
@@ -320,8 +332,9 @@ def space_audit(browser):
     box = {k: page.evaluate(SHOWN, k) for k in ['#browser', '#cluster', '#kb', '#center']}
     bad, off = overlaps(page, ['#browser', '#cluster', '#kb', '#center', '#topright'])
     shift = page.evaluate('() => [__app.scene.shift, __app.scene.shiftTarget]')
-    check(not bad and box['#browser']['x'] == 0 and box['#browser']['w'] <= 460 and abs(shift[0] - box['#browser']['w'] / 2) < 1 and all(box[k]['o'] == 1 for k in box),
-          'drawer: down the left side, tachometer, keys and spectrogram in view, picture shifted by half its width', f"drawer {box['#browser']['w']}x{box['#browser']['h']}, shift {shift[0]:.0f} px, overlaps {bad}")
+    rail = page.viewport_size['width'] - page.evaluate(SHOWN, '#brand')['x']
+    check(not bad and box['#browser']['x'] == 0 and box['#browser']['w'] <= 460 and abs(shift[0] - (box['#browser']['w'] - rail) / 2) < 1 and all(box[k]['o'] == 1 for k in box),
+          'drawer: down the left side, tachometer, keys and spectrogram in view, picture centred between drawer and dashboard', f"drawer {box['#browser']['w']}x{box['#browser']['h']}, shift {shift[0]:.0f} px, overlaps {bad}")
     page.screenshot(path=os.path.join(A.out, 'drawer-1440x900.png'))
     # previous / next engine with the throttle held
     order = page.evaluate("() => { const o = []; for (const c of document.querySelectorAll('#brList .eng')) o.push(c.dataset.name); return o; }")
@@ -341,7 +354,7 @@ def space_audit(browser):
     hold_space('drawer Done button focused: stays open, throttle rises')
     page.click('#brClose'); page.wait_for_timeout(900)
     sh = page.evaluate('() => __app.scene.shift')
-    check(page.evaluate(snap)['lib'] is False and sh == 0, 'Done closes the drawer and the picture moves back', f'shift {sh}')
+    check(page.evaluate(snap)['lib'] is False and abs(sh + rail / 2) < 1, 'Done closes the drawer and the picture moves back', f'shift {sh}')
     page.keyboard.press('ArrowRight')
     page.wait_for_function("() => __app.engine.engine === 'i4' && __app.engine.header === __app.header", timeout=15000)
     check(True, 'Right arrow with the drawer closed steps too (back on i4)')
@@ -356,9 +369,7 @@ def space_audit(browser):
     check(v == 'flat 6' and thr == 0, 'search box: Space and digits type, no throttle', f'value {v!r}, throttle {thr}')
     page.fill('#brSearch', '')
     page.keyboard.press('Escape')
-    # a view chip focused
-    page.focus('#views button[data-view=wide]')
-    hold_space('a view chip focused: view unchanged, throttle rises')
+    check(page.locator('[data-view]').count() == 0, 'camera preset buttons absent')
     page.focus('#btnWaves')
     hold_space('the sound-waves chip focused: not toggled, throttle rises')
     page.focus('#btnShare')
@@ -378,6 +389,12 @@ def space_audit(browser):
     page.focus('#wsReset')
     hold_space('Workshop reset button focused: not pressed, throttle rises')
     page.click('#btnWorkshop')
+    check(page.locator('#top .credit, #titlerow, #legend .cap').count() == 0, 'no running title strip or pressure caption')
+    check(page.is_visible('#brand #btnWorkshop') and page.is_hidden('#load'), 'Workshop is in the engine panel, audio stats initially hidden')
+    page.click('#btnAudioInfo')
+    check(page.is_visible('#load') and page.inner_text('#loadval') != '--', 'audio info reveals current load')
+    page.keyboard.press('Escape')
+    check(page.is_hidden('#load'), 'Escape dismisses audio info')
     # About open (a scrolling card)
     page.click('#btnInfo')
     page.wait_for_timeout(200)
@@ -388,11 +405,7 @@ def space_audit(browser):
     # the controls' own caps focused
     page.focus('#btnMode')
     hold_space('D key cap focused: mode unchanged, throttle rises')
-    page.focus('#credit a')
-    hold_space('the credit link focused: not followed, throttle rises')
     check(len(ctx.pages) == 1 and page.url.startswith(A.base), 'no new tab or navigation came of it', f'{len(ctx.pages)} page(s)')
-    cr = page.evaluate("() => { const a = document.querySelector('#credit a'); return [document.getElementById('credit').innerText, a.href, a.target, a.rel]; }")
-    check(cr == ['Time Stolen by Joel Johnson', 'https://joeljohnson.com/', '_blank', 'noopener'] and page.evaluate(SHOWN, '#credit')['o'] == 1 and page.evaluate(SHOWN, '#credit')['inView'], 'the credit is on screen while running and links to joeljohnson.com in a new tab', str(cr))
     check(page.evaluate(ST)['mode'] == 'drive', 'still in Drive after all that')
     check(not logs, 'console clean', '; '.join(logs[:3]))
     ctx.close()
@@ -405,8 +418,8 @@ def space_audit(browser):
     page.wait_for_function('() => __app.started && __app.engine.frame', timeout=20000)
     page.wait_for_timeout(3500)
     page.click('#btnEngines'); page.keyboard.down('Space'); page.wait_for_timeout(1500)
-    bad, off = overlaps(page, ['#browser', '#cluster', '#kb', '#center', '#views', '#btnWaves', '#load', '#btnShare', '#btnInfo'])   # the top bar's own box is wider than its chips
-    print('     drawer', page.evaluate(SHOWN, '#browser'), 'views', page.evaluate(SHOWN, '#views'))
+    bad, off = overlaps(page, ['#browser', '#cluster', '#kb', '#center', '#btnWaves', '#btnAudioInfo', '#btnShare', '#btnInfo'])   # the top bar's own box is wider than its chips
+    print('     drawer', page.evaluate(SHOWN, '#browser'), 'waves', page.evaluate(SHOWN, '#btnWaves'))
     page.screenshot(path=os.path.join(A.out, 'drawer-1280x720.png'))
     check(not bad, 'drawer at 1280x720: nothing under it but the picture', str(bad))
     page.keyboard.up('Space')

@@ -1,126 +1,14 @@
 use engsim::engine::*;
 use engsim::gas::*;
-use engsim::{audio, pipe, quality, spec};
-use serde::Deserialize;
+use engsim::{pipe, quality, spec};
 use std::f64::consts::PI;
 use std::io::Write;
-use std::path::Path;
 
 mod boostcheck;
 mod liftcheck;
 mod turbocheck;
 
-#[derive(Deserialize)]
-struct DriveCfg {
-    mass: f64,
-    wheel_r: f64,
-    final_drive: f64,
-    gears: Vec<f64>,
-    shift_rpm: f64,
-    shift_time: f64,
-    #[serde(default)]
-    start_gear: usize,
-    #[serde(default = "default_cda")]
-    cda: f64,
-}
-fn default_cda() -> f64 {
-    0.7
-}
-
-#[derive(Deserialize)]
-struct Scene {
-    engine: String,
-    #[serde(default)]
-    mode: String,
-    duration: f64,
-    #[serde(default = "default_warmup")]
-    warmup: f64,
-    #[serde(default)]
-    quality: String,
-    start_rpm: Option<f64>,
-    /// [time, throttle 0..1] keys, linear between
-    throttle: Vec<[f64; 2]>,
-    /// [time, rpm] keys for dyno mode
-    #[serde(default)]
-    rpm: Vec<[f64; 2]>,
-    drive: Option<DriveCfg>,
-    #[serde(default = "default_tele_rate")]
-    tele_rate: f64,
-    #[serde(default)]
-    tele_t0: f64,
-    tele_t1: Option<f64>,
-    #[serde(default = "default_spm")]
-    tele_spm: f64,
-    /// "realtime" (a snapshot every 1/tele_rate s) or "strobe" (each frame steps the crank
-    /// phase by a few degrees, taken from the most recent moment the engine was at that phase)
-    #[serde(default)]
-    tele_mode: String,
-    /// strobe phase step per frame in crank degrees: [at zero rpm, at redline]
-    #[serde(default = "default_strobe")]
-    strobe_deg: [f64; 2],
-    #[serde(default)]
-    overrides: serde_json::Value,
-    #[serde(default = "default_seed")]
-    seed: u64,
-    #[serde(default = "default_one")]
-    mix_exhaust: f64,
-    #[serde(default = "default_one")]
-    mix_intake: f64,
-    #[serde(default = "default_one")]
-    mix_block: f64,
-    /// 0 = no level compression, 0.5 = halve the dynamic range in dB
-    #[serde(default = "default_compress")]
-    compress: f64,
-    /// fuel-air equivalence ratio (default 1.0)
-    #[serde(default = "default_one")]
-    phi: f64,
-    /// share of overrun cycles that are fueled, 0..1 (default 0)
-    #[serde(default)]
-    overrun_fuel: f64,
-    /// "fuel" (default) or "spark"
-    #[serde(default)]
-    limiter: String,
-    /// lift-off pops, 0..1 (default 0)
-    #[serde(default)]
-    liftoff_pops: f64,
-}
-fn default_warmup() -> f64 {
-    0.8
-}
-fn default_tele_rate() -> f64 {
-    60.0
-}
-fn default_strobe() -> [f64; 2] {
-    [9.0, 26.0]
-}
-fn default_spm() -> f64 {
-    40.0
-}
-fn default_seed() -> u64 {
-    0x9E3779B97F4A7C15
-}
-fn default_compress() -> f64 {
-    0.5
-}
-fn default_one() -> f64 {
-    1.0
-}
-
-fn interp(keys: &[[f64; 2]], t: f64) -> f64 {
-    if keys.is_empty() {
-        return 0.0;
-    }
-    if t <= keys[0][0] {
-        return keys[0][1];
-    }
-    for w in keys.windows(2) {
-        if t < w[1][0] {
-            let f = (t - w[0][0]) / (w[1][0] - w[0][0]).max(1e-9);
-            return w[0][1] + f * (w[1][1] - w[0][1]);
-        }
-    }
-    keys[keys.len() - 1][1]
-}
+mod render;
 
 /// A built-in engine by id, or a definition file by path (anything ending in .json).
 fn load_spec(name: &str) -> spec::EngineSpec {
@@ -208,19 +96,10 @@ fn validate(ids: &[String], write: bool) {
 }
 
 fn spec_with_overrides(name: &str, ov: &serde_json::Value) -> spec::EngineSpec {
-    let s = load_spec(name);
-    if let Some(map) = ov.as_object() {
-        let mut v = serde_json::to_value(&s).unwrap();
-        for (k, val) in map {
-            if v.get(k).is_none() {
-                eprintln!("override '{}' is not a spec field", k);
-                std::process::exit(2);
-            }
-            v[k] = val.clone();
-        }
-        return serde_json::from_value::<spec::EngineSpec>(v).expect("bad override value").finish().expect("override makes an invalid engine");
-    }
-    s
+    load_spec(name).with_overrides(ov).unwrap_or_else(|e| {
+        eprintln!("invalid override: {e}");
+        std::process::exit(2)
+    })
 }
 
 fn dyno(name: &str, qname: &str, rpms: &[f64], ov: &serde_json::Value) {
@@ -349,229 +228,6 @@ fn selftest() {
         }
     }
     println!("sealed shock tube (5:1): mass drift {:.2e}, stayed finite and positive: {}", (p.mass() - m0) / m0, ok);
-}
-
-fn render(scene_path: &str, out_dir: &str) {
-    let text = std::fs::read_to_string(scene_path).expect("cannot read scene");
-    let sc: Scene = serde_json::from_str(&text).expect("bad scene JSON");
-    let s = spec_with_overrides(&sc.engine, &sc.overrides);
-    let q = quality(&sc.quality);
-    let k = (q.rate / 48_000.0).round() as usize;
-    let out = Path::new(out_dir);
-    std::fs::create_dir_all(out).unwrap();
-    let mut sys = System::build(&s, &q, sc.seed);
-    sys.phi = sc.phi.clamp(0.5, 2.0);
-    sys.overrun_fuel = sc.overrun_fuel.clamp(0.0, 1.0);
-    sys.liftoff = sc.liftoff_pops.clamp(0.0, 1.0);
-    sys.limiter_kind = match sc.limiter.as_str() {
-        "" | "fuel" => Limiter::FuelCut,
-        "spark" => Limiter::SparkCut,
-        other => panic!("limiter must be \"fuel\" or \"spark\", not {other:?}"),
-    };
-
-    let start_rpm = sc.start_rpm.unwrap_or(if sc.rpm.is_empty() { s.idle } else { sc.rpm[0][1] });
-    // warm-up: hold speed so the pipes fill with hot gas and the cycle settles
-    sys.mode = Mode::Dyno;
-    sys.omega = start_rpm * PI / 30.0;
-    sys.throttle_cmd = interp(&sc.throttle, 0.0).max(0.06);
-    for _ in 0..(sc.warmup * q.rate) as usize {
-        sys.advance();
-    }
-    sys.mode = match sc.mode.as_str() {
-        "dyno" => Mode::Dyno,
-        "drive" => {
-            let d = sc.drive.as_ref().expect("drive mode needs a 'drive' block");
-            let g = d.gears[d.start_gear] * d.final_drive;
-            Mode::Drive(Drive { mass: d.mass, wheel_r: d.wheel_r, final_drive: d.final_drive, gears: d.gears.clone(), shift_rpm: d.shift_rpm, shift_time: d.shift_time, gear: d.start_gear, v: sys.omega * d.wheel_r / g, shifting: 0.0, cda: d.cda, auto: true, down_rpm: 0.0, brake: 0.0, locked: true, clutch_nm_per_l: 130.0, clutch_gain: 1.5, clutch_launch: 0.0, eta: 1.0, grip: f64::INFINITY, t_avg: 0.0, grip_hl: 0.0, mu: 0.0, tc: 1.0 })
-        }
-        _ => Mode::Free,
-    };
-    sys.t = 0.0;
-
-    // telemetry layout
-    let samples: Vec<usize> = sys.pipes.iter().map(|p| ((p.len * sc.tele_spm).round() as usize).clamp(4, 400).min(p.n)).collect();
-    let tele_t1 = sc.tele_t1.unwrap_or(sc.duration);
-    let mut tele: Vec<f32> = Vec::new();
-    let mut frames = 0usize;
-    let mut next_frame = sc.tele_t0;
-    let mut frame_floats = 0usize;
-
-    struct Pending {
-        frame: usize,
-        phase: f64,
-        data: Vec<f32>,
-    }
-    let strobe = sc.tele_mode == "strobe";
-    let four_pi = s.cycle_deg() * PI / 180.0; // one chamber cycle: the strobe repeats over this
-    let mut pending: std::collections::VecDeque<Pending> = std::collections::VecDeque::new();
-    let mut created = 0usize;
-    let mut last_phase = 0.0f64;
-    let mut prev_theta = sys.theta;
-    let (af_off, af_n) = sys.afterfire_layout(&samples);
-    let (bo_off, bo_n) = sys.boost_layout(&samples);
-    let bo_n = bo_n * System::BOOST_FIELDS.len() + sys.turbos.len() * System::TURBO_FIELDS.len();
-
-    let mut dec = [audio::Decim::new(k), audio::Decim::new(k), audio::Decim::new(k), audio::Decim::new(k)];
-    let n_inner = (sc.duration * q.rate) as usize;
-    let mut stems: [Vec<f32>; 4] = [Vec::new(), Vec::new(), Vec::new(), Vec::new()];
-    let mut log = String::from("t,rpm,torque,throttle,gear,speed_kmh\n");
-    let wall = std::time::Instant::now();
-    let mut tq_acc = 0.0;
-    for i in 0..n_inner {
-        let t = i as f64 / q.rate;
-        sys.throttle_cmd = interp(&sc.throttle, t);
-        if matches!(sys.mode, Mode::Dyno) && !sc.rpm.is_empty() {
-            sys.omega = interp(&sc.rpm, t) * PI / 30.0;
-        }
-        let o = sys.advance();
-        tq_acc += sys.torque;
-        for c in 0..4 {
-            if let Some(v) = dec[c].push(o[c]) {
-                stems[c].push(v as f32);
-            }
-        }
-        if strobe {
-            // create frames far enough ahead that each target phase comes round before it is shown
-            let rpm = sys.rpm().max(60.0);
-            let look = ((sc.tele_rate * 120.0 / rpm).ceil() as usize + 1).clamp(2, 14);
-            let now_frame = ((t - sc.tele_t0) * sc.tele_rate).floor().max(0.0) as usize;
-            while t >= sc.tele_t0 - look as f64 / sc.tele_rate && created <= now_frame + look && (sc.tele_t0 + created as f64 / sc.tele_rate) <= tele_t1 {
-                let step = (sc.strobe_deg[0] + (sc.strobe_deg[1] - sc.strobe_deg[0]) * (rpm / s.redline).min(1.0)).min(rpm * 6.0 / sc.tele_rate);
-                last_phase = (last_phase + step * PI / 180.0).rem_euclid(four_pi);
-                let mut data = Vec::new();
-                sys.snapshot(&samples, &mut data);
-                pending.push_back(Pending { frame: created, phase: last_phase, data });
-                created += 1;
-            }
-            for pnd in pending.iter_mut() {
-                let a = (prev_theta - pnd.phase).rem_euclid(four_pi);
-                let b = (sys.theta - pnd.phase).rem_euclid(four_pi);
-                if b < a {
-                    pnd.data.clear();
-                    sys.snapshot(&samples, &mut pnd.data);
-                }
-            }
-            while let Some(front) = pending.front() {
-                if t < sc.tele_t0 + front.frame as f64 / sc.tele_rate {
-                    break;
-                }
-                let mut pnd = pending.pop_front().unwrap();
-                let mut cur = Vec::new();
-                sys.snapshot(&samples, &mut cur);
-                for gi in [0usize, 2, 3, 4, 5, 6, 7].into_iter().chain(af_off..af_off + af_n).chain(bo_off..bo_off + bo_n) {
-                    pnd.data[gi] = cur[gi];
-                }
-                frame_floats = pnd.data.len();
-                tele.extend_from_slice(&pnd.data);
-                frames += 1;
-            }
-            prev_theta = sys.theta;
-        } else if t >= next_frame && t <= tele_t1 {
-            let before = tele.len();
-            sys.snapshot(&samples, &mut tele);
-            frame_floats = tele.len() - before;
-            frames += 1;
-            next_frame += 1.0 / sc.tele_rate;
-        }
-        if i % (q.rate as usize / 50) == 0 {
-            let (gear, v) = match &sys.mode {
-                Mode::Drive(d) => (d.gear + 1, d.v * 3.6),
-                _ => (0, 0.0),
-            };
-            log.push_str(&format!("{:.3},{:.0},{:.1},{:.3},{},{:.1}\n", t, sys.rpm(), tq_acc / (q.rate / 50.0), sys.throttle_eff, gear, v));
-            tq_acc = 0.0;
-        }
-    }
-    let secs = wall.elapsed().as_secs_f64();
-
-    // stems (pascals at 1 m) and the mix
-    let n = stems[0].len();
-    let rms = |v: &[f32]| (v.iter().map(|x| (*x as f64).powi(2)).sum::<f64>() / v.len().max(1) as f64).sqrt();
-    let mut ex = Vec::with_capacity(n * 2);
-    for i in 0..n {
-        ex.push(stems[0][i]);
-        ex.push(stems[1][i]);
-    }
-    audio::write_wav_f32(&out.join("stem_exhaust.wav"), 2, 48_000, &ex).unwrap();
-    audio::write_wav_f32(&out.join("stem_intake.wav"), 1, 48_000, &stems[2]).unwrap();
-    audio::write_wav_f32(&out.join("stem_block.wav"), 1, 48_000, &stems[3]).unwrap();
-    let mut mix = Vec::with_capacity(n * 2);
-    for i in 0..n {
-        let c = sc.mix_intake as f32 * stems[2][i] + sc.mix_block as f32 * stems[3][i];
-        mix.push(sc.mix_exhaust as f32 * stems[0][i] + 0.707 * c);
-        mix.push(sc.mix_exhaust as f32 * stems[1][i] + 0.707 * c);
-    }
-    // gentle level riding so idle stays audible next to full throttle (RMS follower, slow release)
-    if sc.compress > 0.0 {
-        let (att, rel) = (1.0 - (-1.0f64 / (0.010 * 48_000.0)).exp(), 1.0 - (-1.0f64 / (0.250 * 48_000.0)).exp());
-        let mut env = 0.0f64;
-        let mut envs = Vec::with_capacity(n);
-        for i in 0..n {
-            let e = 0.5 * ((mix[2 * i] as f64).powi(2) + (mix[2 * i + 1] as f64).powi(2));
-            env += (e - env) * if e > env { att } else { rel };
-            envs.push(env.sqrt());
-        }
-        let mut sorted = envs.clone();
-        sorted.sort_by(|a, b| a.partial_cmp(b).unwrap());
-        let top = sorted[(sorted.len() as f64 * 0.98) as usize].max(1e-9);
-        for i in 0..n {
-            let gcomp = (envs[i].max(top * 0.01) / top).powf(-sc.compress).min(20.0) as f32;
-            mix[2 * i] *= gcomp;
-            mix[2 * i + 1] *= gcomp;
-        }
-    }
-    // level: scale so the 99.9th percentile sits at 0.7, then a soft knee
-    let mut mags: Vec<f32> = mix.iter().map(|x| x.abs()).collect();
-    mags.sort_by(|a, b| a.partial_cmp(b).unwrap());
-    let refl = mags[((mags.len() as f64 * 0.999) as usize).min(mags.len() - 1)].max(1e-9);
-    let g = 0.7 / refl;
-    for x in mix.iter_mut() {
-        *x = (*x * g).tanh() * 0.97;
-    }
-    audio::write_wav16(&out.join("mix.wav"), 2, 48_000, &mix).unwrap();
-    std::fs::write(out.join("log.csv"), log).unwrap();
-
-    // telemetry
-    let mut f = std::io::BufWriter::new(std::fs::File::create(out.join("telemetry.bin")).unwrap());
-    for v in &tele {
-        f.write_all(&v.to_le_bytes()).unwrap();
-    }
-    let mut off = 8 + 6 * sys.cyls.len();
-    let mut pipes_json = Vec::new();
-    for (p, &sm) in sys.pipes.iter().zip(&samples) {
-        let dia: Vec<f64> = (0..sm).map(|kk| p.dia[((kk * p.n) / sm).min(p.n - 1)]).collect();
-        let end = |e: pipe::End| match e {
-            pipe::End::Closed => serde_json::json!({"type":"valve"}),
-            pipe::End::Ambient => serde_json::json!({"type":"ambient"}),
-            pipe::End::Volume(i) => serde_json::json!({"type":"volume","index":i,"name":sys.vols[i].name}),
-        };
-        pipes_json.push(serde_json::json!({"name":p.name,"kind":p.kind,"cyl":p.cyl,"group":p.group,"len":p.len,"samples":sm,"offset":off,"dia":dia,"left":end(p.left),"right":end(p.right)}));
-        off += sm * 3;
-    }
-    let vols_json: Vec<_> = sys.vols.iter().enumerate().map(|(i, v)| serde_json::json!({"name":v.name,"vol":v.v,"offset":off + 2*i})).collect();
-    let sound = sys.sound_header(off + 2 * sys.vols.len() + sys.collectors.len());
-    let pins: Vec<f64> = (0..s.n()).map(|i| s.pin_angle(i)).collect();
-    let dirs: Vec<f64> = (0..s.n()).map(|i| s.bank_dir(s.bank[i])).collect();
-    let mut header = serde_json::json!({
-        "rate": sc.tele_rate, "t0": sc.tele_t0, "mode": if strobe { "strobe" } else { "realtime" }, "strobe_deg": sc.strobe_deg, "frames": frames, "frame_floats": frame_floats,
-        "globals": ["t","theta","rpm","throttle","torque","gear","speed","cut"],
-        "cyl_fields": ["p","T","lift_in","lift_ex","burn","cycle_angle"], "cyl_offset": 8,
-        "pipe_fields": ["p","T","u"], "vol_fields": ["p","T"],
-        "p_atm": P_ATM, "spec": s, "kind": s.kind, "units": s.units(), "cycle_deg": s.cycle_deg(), "pin_angle": pins, "bank_dir": dirs,
-        "pipes": pipes_json, "volumes": vols_json, "sound": sound, "duration": sc.duration, "audio_rate": 48000, "inner_rate": q.rate,
-        "afterfire": {"offset": af_off, "count": af_n, "glow_ms": 25.0}, "phi": sys.phi, "overrun_fuel": sys.overrun_fuel, "liftoff_pops": sys.liftoff, "limiter": if sys.limiter_kind == Limiter::SparkCut { "spark" } else { "fuel" },
-    });
-    if let Some(b) = sys.boost_header(&samples) {
-        header["boost"] = b;
-    }
-    if let Some(t) = sys.turbo_header(&samples) {
-        header["turbo"] = t;
-    }
-    std::fs::write(out.join("telemetry.json"), serde_json::to_string(&header).unwrap()).unwrap();
-
-    let db = |p: f64| 20.0 * (p / 2e-5).max(1e-12).log10();
-    println!("{}: {:.1} s of audio in {:.1} s ({:.1}x real time), {} telemetry frames, max substeps {}", s.name, sc.duration, secs, secs / sc.duration, frames, sys.max_sub);
-    println!("  stem level at 1 m: exhaust {:.0} dB SPL, intake {:.0} dB, block {:.0} dB; mix gain {:.3}", db(rms(&ex)), db(rms(&stems[2])), db(rms(&stems[3])), g);
 }
 
 /// Peak level over 10 ms windows (5 ms hop) of the exhaust microphone, dB SPL.
@@ -1280,7 +936,16 @@ fn main() {
                 }
             }
         }
-        Some("render") => render(&args[2], &args[3]),
+        Some("render") => {
+            if args.len() != 4 {
+                eprintln!("usage: engsim render <scene.json> <out-dir>");
+                std::process::exit(2);
+            }
+            if let Err(e) = render::run(&args[2], &args[3]) {
+                eprintln!("cannot render {}: {e}", args[2]);
+                std::process::exit(2);
+            }
+        }
         Some("liftoff") => liftcheck::run(&args[2..]),
         Some("boost") => boostcheck::run(&args[2..]),
         Some("turbo") => turbocheck::run(&args[2..]),

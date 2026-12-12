@@ -1,7 +1,7 @@
 """Checks for the public version of the web app, in Chromium, WebKit (desktop and iPhone profile)
 and Firefox. Serves this folder itself on a free port. Prints PASS/FAIL per check; exit 1 on any FAIL.
 usage: public_test.py [section ...]   sections: browsers watchdog unsupported links share throttle
-                                       touch memory picture motion about predict   (default: all)
+                                       touch memory picture motion about predict performance   (default: all)
        public_test.py --shots <dir>   also save screenshots there"""
 import glob, json, os, socket, subprocess, sys, time
 from playwright.sync_api import sync_playwright
@@ -10,7 +10,7 @@ args = sys.argv[1:]
 SHOTS = None
 if '--shots' in args:
     i = args.index('--shots'); SHOTS = os.path.abspath(args[i + 1]); del args[i:i + 2]; os.makedirs(SHOTS, exist_ok=True)
-SECTIONS = args or ['browsers', 'watchdog', 'unsupported', 'links', 'share', 'throttle', 'touch', 'memory', 'picture', 'motion', 'about', 'predict']
+SECTIONS = args or ['browsers', 'watchdog', 'unsupported', 'links', 'share', 'throttle', 'touch', 'memory', 'picture', 'motion', 'about', 'predict', 'performance']
 s = socket.socket(); s.bind(('127.0.0.1', 0)); PORT = s.getsockname()[1]; s.close()
 srv = subprocess.Popen([sys.executable, os.path.join(ROOT, 'tools', 'serve.py'), str(PORT), ROOT])
 BASE = f'http://127.0.0.1:{PORT}/live/'
@@ -86,6 +86,41 @@ with sync_playwright() as pw:
     def page_(q='', **kw):
         ctx = b.new_context(viewport={'width': 1440, 'height': 900}, **kw); p = ctx.new_page(); p._logs = watch(p); return p
 
+    if 'performance' in SECTIONS:
+        p = page_(device_scale_factor=2)
+        workers = []
+        p.on('worker', lambda worker: workers.append(worker.url))
+        ready(p, '?engine=gm_ls9&quality=light&firstrun=0')
+        check(any('calibration.js' in u for u in workers) and APP(p, '__app.benchRef > 0'), 'performance: worker calibration')
+        p.evaluate('window.previewModel = __app.scene.model')
+        start(p)
+        p.wait_for_function('() => __app.engine.stats.blocks > 0 && __app.liveSpec')
+        check(APP(p, '__app.scene.model === previewModel && __app.scene.model !== null'), 'performance: reuse matching preview')
+        check(APP(p, """() => {
+          const s = __app.engine.stats;
+          return s.histogram.length === 5 && s.blocks >= s.overBudget && s.maxMs > 0 && s.buildMs >= 0;
+        }"""), 'performance: callback and setup timings')
+        p.set_viewport_size({'width': 390, 'height': 844})
+        p.wait_for_function("""() => {
+          const c = document.getElementById('spec');
+          return c.clientWidth && c.width === Math.max(600, c.clientWidth * 2);
+        }""")
+        check(not p.is_visible('#scope'), 'performance: mobile hides waveform and resizes spectrum')
+        p.set_viewport_size({'width': 1280, 'height': 800})
+        p.evaluate("() => __app.pick('flat6')")
+        p.wait_for_function("() => __app.engine.engine === 'flat6' && __app.engine.frame")
+        check(p.is_visible('#scope') and APP(p, '__app.scene.model !== previewModel && __app.scene.model !== null'),
+              'performance: restore waveform and rebuild on engine change')
+        p.context.close()
+        p = page_()
+        p.add_init_script("Object.defineProperty(window, 'Worker', {value: undefined})")
+        ready(p, '?engine=single&quality=heavy&firstrun=0')
+        p.evaluate('window.previewModel = __app.scene.model')
+        start(p)
+        check(APP(p, '__app.benchRef > 0 && __app.engine.level === "heavy" && __app.scene.model !== previewModel'),
+              'performance: workerless calibration and rebuild for forced Heavy')
+        p.context.close()
+
     if 'watchdog' in SECTIONS:
         p = page_(); ready(p, '?engine=v12&quality=heavy'); start(p)
         trace = []
@@ -102,8 +137,8 @@ with sync_playwright() as pw:
             if st['notice']: break
         # the overload has to last: six seconds above the bar at the light level, not a burst
         check(st['notice'] and early >= 7, 'watchdog: still too heavy at light (slow=2) shows the notice, after a sustained overload only', ', '.join(trace))
-        box = p.evaluate("() => { const r = (s) => document.querySelector(s).getBoundingClientRect(); const n = r('#heavy'), k = r('.k-deck'), c = r('#cluster'); return [n.bottom <= k.top, n.bottom <= c.top, Math.round(n.top), Math.round(n.bottom), Math.round(k.top)]; }")
-        check(box[0] and box[1], 'watchdog: the notice is clear of the key deck and the tachometer', f'notice {box[2]}..{box[3]} px, deck from {box[4]} px')
+        box = p.evaluate("() => { const r = (s) => document.querySelector(s).getBoundingClientRect(); const n = r('#heavy'), k = r('#kb'), c = r('#cluster'); return [n.right <= k.left || n.bottom <= k.top, n.bottom <= c.top, Math.round(n.top), Math.round(n.bottom), Math.round(k.left)]; }")
+        check(box[0] and box[1], 'watchdog: the notice is clear of the key deck and the tachometer', f'notice {box[2]}..{box[3]} px, deck left {box[4]} px')
         shot(p, 'too-heavy')
         txt = p.inner_text('#heavy'); sw = p.inner_text('#heavySwitch')
         p.click('#heavySwitch'); p.wait_for_timeout(4500); st = APP(p, STATE)
@@ -186,16 +221,16 @@ with sync_playwright() as pw:
         ctx = b.new_context(viewport={'width': 390, 'height': 844}, device_scale_factor=3, is_mobile=True, has_touch=True)
         p = ctx.new_page(); logs = watch(p); ready(p); p.tap('#btnStart'); p.wait_for_function('() => __app.started && __app.engine.frame')
         cdp = ctx.new_cdp_session(p)
-        # the part-throttle control is the row of number keys 1 to 9 and 0: a finger on key n holds n x 10% (0: 100%)
-        r = p.evaluate("() => { const r = document.getElementById('pedal').getBoundingClientRect(); return [r.left, r.top + r.height / 2, r.width]; }")
-        x = lambda v: r[0] + r[2] * (v * 10 - 0.5) / 10     # the middle of key v x 10 (ten keys: 1 to 9, then 0)
-        touch = lambda typ, v: cdp.send('Input.dispatchTouchEvent', {'type': typ, 'touchPoints': [] if typ == 'touchEnd' else [{'x': x(v), 'y': r[1], 'id': 1}]})
-        touch('touchStart', 0.3); p.wait_for_timeout(120); a = APP(p, '() => [__app.pedalDrag, __app.pedalVal, __app.engine._throttle]')
-        for v in [0.4, 0.5, 0.7, 0.8]: touch('touchMove', v); p.wait_for_timeout(60)
-        p.wait_for_timeout(300); bb = APP(p, '() => [__app.pedalDrag, __app.pedalVal, __app.engine._throttle, __app.engine.frame[2]]')
-        touch('touchEnd', 0); p.wait_for_timeout(60); c = APP(p, '() => [__app.pedalDrag, __app.engine._throttle]')
-        ok = a[0] and abs(a[1] - 0.3) < 0.03 and bb[0] and abs(bb[1] - 0.8) < 0.03 and abs(bb[2] - 0.8) < 0.05 and not c[0] and c[1] <= 0.08
-        check(ok, 'touch: sliding a finger along the number keys sets the throttle (Chromium, CDP touch events)', f'down on 3: {a[1]:.2f}; slid to 8: pedal {bb[1]:.2f}, throttle {bb[2]:.2f}, {round(bb[3])} rpm; lifted: drag {c[0]}, throttle {c[1]:.2f}')
+        check(p.locator('#pedal, .k-nums').count() == 0, 'touch: no numbered throttle row')
+        r = p.locator('#btnStart').bounding_box()
+        point = {'x': r['x'] + r['width'] / 2, 'y': r['y'] + r['height'] / 2, 'id': 1}
+        cdp.send('Input.dispatchTouchEvent', {'type': 'touchStart', 'touchPoints': [point]})
+        p.wait_for_timeout(350)
+        held = APP(p, '() => __app.engine._throttle')
+        cdp.send('Input.dispatchTouchEvent', {'type': 'touchEnd', 'touchPoints': []})
+        p.wait_for_timeout(150)
+        released = APP(p, '() => __app.engine._throttle')
+        check(held > 0.95 and released <= 0.08, 'touch: space bar gives full throttle and releases', f'held {held:.2f}, released {released:.2f}')
         check(not [l for l in logs if not l.startswith('warning')], 'touch: no console errors', '; '.join(logs) or 'clean')
         ctx.close()
 
@@ -261,7 +296,7 @@ with sync_playwright() as pw:
         errs = sorted(((pr / m - 1, n, pr, m) for n, pr, m in r['rows']), key=lambda x: abs(x[0]))
         mean = sum(abs(e[0]) for e in errs) / len(errs)
         flips = [n for e, n, pr, m in errs if (pr > 0.85) != (m > 0.85)]
-        print(f"     prediction vs main-thread measurement, all {len(errs)} engines: mean |error| {mean*100:.0f}%, worst {errs[-1][1]} {errs[-1][0]*100:+.0f}% (pred {errs[-1][2]:.2f}, measured {errs[-1][3]:.2f}); device factor {r['factor']:.3f} from i4 at {r['bench']:.3f}")
+        print(f"     prediction vs calibration measurement, all {len(errs)} engines: mean |error| {mean*100:.0f}%, worst {errs[-1][1]} {errs[-1][0]*100:+.0f}% (pred {errs[-1][2]:.2f}, measured {errs[-1][3]:.2f}); device factor {r['factor']:.3f} from i4 at {r['bench']:.3f}")
         check(mean < 0.25, 'predict: per-engine load prediction within 25% on average', f'{mean*100:.0f}%; threshold disagreements at this speed: {flips or "none"}')
         p.context.close()
     b.close()

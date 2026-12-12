@@ -24,7 +24,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { Reflector } from 'three/addons/objects/Reflector.js';
 import { EngineModel, config } from '../viz/engine-model.js';
-import { SoundFloor } from '../viz/wave-studies.js';
+import { SoundFloor, PulseClock } from '../viz/wave-studies.js';
 
 /** Warm-up: an overall factor on the engine's and pipes' glow, so an idling engine looks restrained
  *  and a hard-run one blazes. Not a simulation of heat: a smoothed state that rises with engine
@@ -187,6 +187,7 @@ export class LiveScene {
     this.model = null;
     this.shake = new V3();
     this.clock = performance.now();
+    this.leftInset = this.rightInset = this.topInset = this.bottomInset = 0;
     this.resize();
     window.addEventListener('resize', () => this.resize());
   }
@@ -196,17 +197,40 @@ export class LiveScene {
     this.renderer.setSize(w, h, false);
     this.composer.setSize(w, h);
     this.camera.aspect = w / h;
+    const changed = w !== this.viewW || h !== this.viewH;
     this.viewW = w; this.viewH = h;
     this.applyShift();
-    if (this.model) this.computeViews();
+    if (changed && this.model) this.refit();
   }
-  /** Draw the picture moved `px` CSS pixels to the right (eased), so the engine sits in the middle
-   *  of what a drawer on the left leaves free. The camera does not move; its lens is shifted. */
-  setShift(px) { this.shiftTarget = px || 0; if (this.reducedMotion) { this.shift = this.shiftTarget; this.applyShift(); } }
+  /** Shift the lens to the centre of the open space and fit the model to its width. */
+  setInsets(left, right, top = 0, bottom = 0) {
+    if (left === this.leftInset && right === this.rightInset && top === this.topInset && bottom === this.bottomInset) return;
+    this.topInset = top;
+    this.bottomInset = bottom;
+    this.leftInset = left;
+    this.rightInset = right;
+    this.shiftTarget = (left - right) / 2;
+    if (this.reducedMotion) this.shift = this.shiftTarget;
+    this.applyShift();
+    if (this.model) this.refit();
+  }
+  refit() {
+    // Preserve manual orbit and relative zoom, including a resize mid-transition.
+    const old = this.views[this.viewName];
+    this.computeViews();
+    if (!old) return;
+    const next = this.views[this.viewName];
+    const scale = next.pos.distanceTo(next.target) / old.pos.distanceTo(old.target);
+    const target = this.fly?.t1 || this.controls.target;
+    const pos = this.fly?.p1 || this.camera.position;
+    const offset = pos.clone().sub(target).multiplyScalar(scale);
+    const to = target.clone().sub(old.target).add(next.target);
+    this.moveTo(offset.add(to), to);
+  }
   applyShift() {
-    const s = this.shift || 0;
-    if (Math.abs(s) < 0.5) this.camera.clearViewOffset();
-    else this.camera.setViewOffset(this.viewW, this.viewH, -s, 0, this.viewW, this.viewH);
+    const s = this.shift || 0, dy = (this.topInset - this.bottomInset) / 2;
+    if (Math.abs(s) < 0.5 && !dy) this.camera.clearViewOffset();
+    else this.camera.setViewOffset(this.viewW, this.viewH, -s, -dy, this.viewW, this.viewH);
     this.camera.updateProjectionMatrix();
   }
 
@@ -301,6 +325,15 @@ export class LiveScene {
     this.model = null;
   }
 
+  /** The unplayed preview has never received a spectrum. Start the pulse clock
+   *  afresh, just as a rebuilt floor would, without re-uploading its meshes. */
+  startPreview() {
+    this.floor.clock = new PulseClock(this.model.H);
+    this.emitAcc.fill(0);
+    this.pAge.fill(1e9);
+    this.setView(this.viewName);
+  }
+
   /** Replace the engine. Disposes the old model's GPU resources. Throws if this kind of engine cannot be drawn. */
   setHeader(header) {
     const first = !this.model && !this.hadModel;
@@ -353,9 +386,14 @@ export class LiveScene {
     for (const q of m.ptsCore) core.add(q);
     core.multiplyScalar(1 / 8);
     const engLen = m.crank.x1 - m.crank.x0;
-    const narrow = cam.aspect < 1;
+    const framed = this.rightInset > 0 || this.topInset > 0;
+    const aspect = Math.max(1, this.viewW - this.leftInset - this.rightInset) / this.viewH;
+    const height = Math.max(1, this.viewH - this.topInset - this.bottomInset) / this.viewH;
+    const narrow = aspect < 1;
     const defs = {
-      engine: { pts: m.ptsCore, target: core.clone().add(new V3(0.2 * engLen, 0, 0)), az: -40, el: 13, bx: narrow ? 0.8 : 0.5, by: [-0.30, 0.31], lift: narrow ? 0.34 : 0.17 },
+      engine: framed
+        ? { pts: m.ptsCore, target: core, az: -40, el: 13, bx: 0.62, by: [-0.44, 0.44] }
+        : { pts: m.ptsCore, target: core.clone().add(new V3(0.2 * engLen, 0, 0)), az: -40, el: 13, bx: narrow ? 0.8 : 0.5, by: [-0.30, 0.31], lift: narrow ? 0.34 : 0.17 },
       wide: { pts: m.ptsAll, target: m.boxAll.getCenter(new V3()), az: -30, el: 18, bx: 0.8, by: [-0.42, 0.5], lift: 0.2 },
       exhaust: { pts: m.ptsAll, target: m.boxAll.getCenter(new V3()), az: 58, el: 12, bx: 0.8, by: [-0.42, 0.5], lift: 0.2 },
       front: m.kind === 'wankel'
@@ -363,7 +401,7 @@ export class LiveScene {
         : { pts: m.ptsEng, target: boxC, az: -90, el: 5, bx: 0.72, by: [-0.4, 0.45], lift: 0.22 },
       top: { pts: m.ptsEng, target: boxC, az: -20, el: 62, bx: 0.7, by: [-0.4, 0.45], lift: 0.16 },
     };
-    const probe = new THREE.PerspectiveCamera(cam.fov, cam.aspect, 0.03, 80);
+    const probe = new THREE.PerspectiveCamera(cam.fov, aspect, 0.03, 80);
     const place = (c, v, d) => {
       const az = v.az * RAD, e = v.el * RAD;
       c.position.set(v.target.x + d * Math.sin(az) * Math.cos(e), v.target.y + d * Math.sin(e), v.target.z + d * Math.cos(az) * Math.cos(e));
@@ -376,12 +414,12 @@ export class LiveScene {
       for (let it = 0; it < 26; it++) {
         const d = 0.5 * (lo + hi);
         place(probe, v, d);
-        const ok = v.pts.every((p) => { const q = p.clone().project(probe); return Math.abs(q.x) < v.bx && q.y > v.by[0] && q.y < v.by[1] && q.z < 1; });
+        const ok = v.pts.every((p) => { const q = p.clone().project(probe); return Math.abs(q.x) < v.bx && q.y > height * v.by[0] && q.y < height * v.by[1] && q.z < 1; });
         if (ok) hi = d; else lo = d;
       }
       // look a little below the subject so it sits above the dashboard
       v.target = v.target.clone();
-      v.target.y -= hi * Math.tan(0.5 * cam.fov * RAD) * (v.lift || 0);
+      if (!framed) v.target.y -= hi * Math.tan(0.5 * cam.fov * RAD) * (v.lift || 0);
       place(probe, v, hi);
       v.pos = probe.position.clone();
     }
@@ -393,13 +431,17 @@ export class LiveScene {
     const v = this.views[name];
     if (!v) return;
     this.viewName = name;
+    this.moveTo(v.pos, v.target, instant);
+  }
+
+  moveTo(pos, target, instant = false) {
     if (instant || this.reducedMotion) {
       this.fly = null;
-      this.camera.position.copy(v.pos);
-      this.controls.target.copy(v.target);
+      this.camera.position.copy(pos);
+      this.controls.target.copy(target);
       this.controls.update();
     } else {
-      this.fly = { p0: this.camera.position.clone(), t0: this.controls.target.clone(), p1: v.pos.clone(), t1: v.target.clone(), u: 0 };
+      this.fly = { p0: this.camera.position.clone(), t0: this.controls.target.clone(), p1: pos.clone(), t1: target.clone(), u: 0 };
     }
     this.lastInput = performance.now();
     this.controls.autoRotate = false;
@@ -488,6 +530,7 @@ export class LiveScene {
     }
     // particles
     const pos = this.pPos, col = this.pCol;
+    let first = MAX_PART, last = -1;
     for (let i = 0; i < MAX_PART; i++) {
       if (this.pAge[i] >= this.pLife[i]) { if (col[4 * i + 3] !== 0) col[4 * i + 3] = 0; continue; }
       this.pAge[i] += dt;
@@ -496,12 +539,22 @@ export class LiveScene {
       this.pVel[3 * i] *= drag; this.pVel[3 * i + 1] = this.pVel[3 * i + 1] * drag + (this.pKind[i] ? 0.02 : 0.012); this.pVel[3 * i + 2] *= drag;
       pos[3 * i] += this.pVel[3 * i] * dt; pos[3 * i + 1] += this.pVel[3 * i + 1] * dt; pos[3 * i + 2] += this.pVel[3 * i + 2] * dt;
       this.pSize[i] *= 1 + dt * (this.pKind[i] ? 3.0 : 2.4);
-      if (f >= 1) col[4 * i + 3] = 0; else col[4 * i + 3] *= 1 - dt / this.pLife[i] * (this.pKind[i] ? 2.5 : 1.8);
+      if (f >= 1) col[4 * i + 3] = 0;
+      else {
+        col[4 * i + 3] *= 1 - dt / this.pLife[i] * (this.pKind[i] ? 2.5 : 1.8);
+        if (first > i) first = i;
+        last = i;
+      }
     }
     const g = this.points.geometry;
-    g.attributes.position.needsUpdate = true;
-    g.attributes.aColor.needsUpdate = true;
-    g.attributes.aSize.needsUpdate = true;
+    // Outside the live span all colours contribute exactly zero to the
+    // additive pass. Keep ring order, including gaps and wraparound.
+    g.setDrawRange(first, Math.max(0, last - first + 1));
+    if (last >= first) {
+      g.attributes.position.needsUpdate = true;
+      g.attributes.aColor.needsUpdate = true;
+      g.attributes.aSize.needsUpdate = true;
+    }
 
     // camera
     this.camera.position.sub(this.shake);

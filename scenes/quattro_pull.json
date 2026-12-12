@@ -1,0 +1,10 @@
+{
+  "engine": "audi_rr_20v_turbo", "mode": "drive", "duration": 9, "quality": "final",
+  "tele_mode": "strobe", "start_rpm": 2800, "mix_intake": 0.9, "mix_block": 1.5,
+  "drive": {
+    "mass": 1460, "wheel_r": 0.298, "final_drive": 3.89,
+    "gears": [3.6, 2.13, 1.46, 1.07, 0.78],
+    "shift_rpm": 6400, "shift_time": 0.24, "start_gear": 1
+  },
+  "throttle": [[0, 0.25], [0.45, 0.25], [0.72, 1], [6.9, 1], [7.02, 0], [9, 0]]
+}

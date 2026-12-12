@@ -1,5 +1,6 @@
 // Exercise the real-time session the way the audio worklet will, outside a browser.
 import fs from 'node:fs';
+import assert from 'node:assert/strict';
 const { instance } = await WebAssembly.instantiate(fs.readFileSync(new URL('../live/engsim.wasm', import.meta.url)), {});
 const x = instance.exports;
 const str = (p, n) => new TextDecoder().decode(new Uint8Array(x.memory.buffer, p, n));
@@ -28,6 +29,8 @@ for (const [name, q] of [['v8_cross', 0], ['v8_cross', 1], ['flat6', 1], ['i4', 
   const rpmIdle = x.es_rpm(l);
   const blip = run(l, 1.5, t => x.es_set_throttle(l, t < 0.5 ? 0.6 : 0));
   const f = new Float32Array(x.memory.buffer, x.es_frame_ptr(l), x.es_frame_len(l));
+  assert.equal(f.length, h.frame_floats);
+  assert.ok(f.every(Number.isFinite) && idle.bad + blip.bad === 0 && blip.peak > 0);
   console.log(`${name.padEnd(9)} ${h.quality.padEnd(9)} idle load ${idle.load.toFixed(2)} rpm ${rpmIdle.toFixed(0)} | blip load ${blip.load.toFixed(2)} peak ${blip.peak.toFixed(2)} bad ${idle.bad + blip.bad} | frames ${x.es_frame_seq(l)} floats ${f.length}=${h.frame_floats} rpm-in-frame ${f[2].toFixed(0)}`);
   x.es_drop(l);
 }
@@ -36,9 +39,13 @@ const l = make('flat6', 0); x.es_set_drive(l, 1); let log = [];
 run(l, 14, t => { x.es_set_throttle(l, t < 1 ? 0 : t < 9 ? 1 : 0); x.es_set_brake(l, t > 11 ? 0.7 : 0);
   if (Math.abs(t * 2 - Math.round(t * 2)) < 0.0014) { const f = new Float32Array(x.memory.buffer, x.es_frame_ptr(l), 8); log.push(`${t.toFixed(1)}s ${f[2].toFixed(0)}rpm g${f[5]} ${(f[6] * 3.6).toFixed(0)}km/h`); } });
 console.log('drive:', log.filter((_, i) => i % 2 == 0).join(' | '));
+x.es_drop(l);
 // rebuild with overrides
-const l2 = make('i4', 1, { primary_len: [0.9, 0.9, 0.9, 0.9], muffler_len: 0 }); console.log('override build ok:', l2 !== 0, run(l2, 0.5).bad === 0);
-console.log('bad request returns null:', make('nope', 0) === 0);
+const l2 = make('i4', 1, { primary_len: [0.9, 0.9, 0.9, 0.9], muffler_len: 0 });
+assert.ok(l2 && run(l2, 0.5).bad === 0);
+x.es_drop(l2);
+assert.equal(make('nope', 0), 0);
+assert.equal(make('i4', 0, {cr: 1}), 0);
 // fueling controls: rich mixture, fueled overrun, spark-cut limiter; afterfire must show in the telemetry
 {
   const l = make('v8_cross', 0); const h = JSON.parse(str(x.es_header_ptr(l), x.es_header_len(l)));
@@ -51,6 +58,9 @@ console.log('bad request returns null:', make('nope', 0) === 0);
   x.es_set_phi(l, 99); x.es_set_phi(l, NaN); x.es_set_overrun_fuel(l, -3);
   const r2 = run(l, 0.5);
   console.log(`fueling: header afterfire ${JSON.stringify(af)} (floats ${h.frame_floats}); defaults: peak glow ${glowDefault.toFixed(2)}, bad ${d.bad}; phi 1.3 + overrun fuel 1 + spark cut: peak glow ${glow.toFixed(2)}, peak ${r.peak.toFixed(2)}, bad ${r.bad}; out-of-range inputs bad ${r2.bad}`);
-  console.log('afterfire field last in frame:', af.offset + af.count === h.frame_floats, '| no afterfire at defaults:', glowDefault === 0, '| afterfire with fueling:', glow > 0);
+  assert.equal(af.offset + af.count, h.sound.offset);
+  assert.equal(h.sound.offset + h.sound.count * h.sound.samples, h.frame_floats);
+  assert.ok(glowDefault === 0 && glow > 0 && d.bad + r.bad + r2.bad === 0);
   x.es_drop(l);
 }
+x.es_free(out, 128 * 2 * 4);

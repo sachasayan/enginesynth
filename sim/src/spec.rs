@@ -63,7 +63,7 @@ pub struct CamSpec {
 }
 
 /// Seat-to-seat valve events and peak lifts, as the simulator uses them.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub struct Events {
     pub ivo: f64,
     pub ivc: f64,
@@ -782,11 +782,33 @@ pub struct EngineSpec {
 }
 
 impl EngineSpec {
+    /// Apply the same named field edits and validation in the CLI and worklet.
+    pub fn with_overrides(self, overrides: &serde_json::Value) -> Result<Self, String> {
+        if overrides.is_null() {
+            return Ok(self);
+        }
+        let fields = overrides.as_object().ok_or("overrides must be an object")?;
+        if fields.is_empty() {
+            return Ok(self);
+        }
+        let mut value = serde_json::to_value(self).map_err(|e| e.to_string())?;
+        for (key, field) in fields {
+            if value.get(key).is_none() {
+                return Err(format!("unknown engine field '{key}'"));
+            }
+            value[key] = field.clone();
+        }
+        serde_json::from_value::<Self>(value).map_err(|e| e.to_string())?.finish()
+    }
+
     /// Fill every derived field that the definition left out, and check the rest.
     pub fn finish(mut self) -> Result<EngineSpec, String> {
         let n = self.firing.len();
         if n == 0 {
             return Err("no cylinders".into());
+        }
+        if self.cr <= 1.0 {
+            return Err("compression ratio must exceed 1".into());
         }
         let wankel = self.kind == "wankel";
         if wankel {
@@ -806,6 +828,8 @@ impl EngineSpec {
             }
         } else if !(self.bore > 0.0 && self.stroke > 0.0 && self.rod > 0.0) {
             return Err("a piston engine needs bore, stroke and rod".into());
+        } else if self.rod <= 0.5 * self.stroke {
+            return Err("the connecting rod must be longer than the crank radius".into());
         }
         if self.bank.is_empty() {
             self.bank = vec![0; n];
@@ -867,6 +891,9 @@ impl EngineSpec {
         fill(&mut self.redline, 7000.0);
         fill(&mut self.idle, 850.0);
         fill(&mut self.heat_q, 2.5e6);
+        if !(self.inertia > 0.0 && self.idle > 0.0 && self.redline > self.idle) {
+            return Err("expected positive inertia and 0 < idle < redline".into());
+        }
         if self.primary_len.len() != units {
             return Err(format!("primary_len needs {units} entries"));
         }

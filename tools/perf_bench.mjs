@@ -2,6 +2,8 @@
 // seconds of computing per second of sound, median of several runs.
 // usage: node tools/perf_bench.mjs [--wasm file] [--vs other.wasm ...] [--reps n] [--hash] [engine ...]
 //   --vs     A/B timing of other builds against --wasm (default live/engsim.wasm), turn by turn
+//   --cpu    measure main thread CPU time instead of elapsed time (needs process.threadCpuUsage)
+//   --memory print Wasm linear memory in MiB for one and two sessions in a fresh instance
 //   --alt a,b  the same, against quality indices a (light) and b (heavy) of the reference build
 //   --hash   instead of timing, print a hash of the audio and telemetry of a scripted session
 //            (idle, blip, full throttle into the limiter, lift) per engine at both qualities, and once
@@ -9,6 +11,17 @@
 //            that a change leaves the live output bit-identical.
 import fs from 'node:fs';
 const args = process.argv.slice(2);
+function flag(k) {
+  const i = args.indexOf(k);
+  if (i === -1) return false;
+  args.splice(i, 1);
+  return true;
+}
+const memory = flag('--memory'), cpu = flag('--cpu');
+const now = cpu ? () => {
+  const { user, system } = process.threadCpuUsage();
+  return (user + system) / 1000;
+} : () => performance.now();
 const opt = (k, d) => { const i = args.indexOf(k); if (i < 0) return d; const v = args[i + 1]; args.splice(i, 2); return v; };
 const wasmPath = opt('--wasm', new URL('../live/engsim.wasm', import.meta.url).pathname);
 const reps = +opt('--reps', 5);
@@ -31,6 +44,33 @@ function make(engine, q, rpm) {
 }
 const blocks = s => Math.round(s * 48000 / 128);
 const median = a => { const b = [...a].sort((u, v) => u - v); return b[b.length >> 1]; };
+
+if (memory) {
+  for (const file of [wasmPath, ...compare]) {
+    const module = await WebAssembly.compile(fs.readFileSync(file));
+    console.log(file, 'MiB after processing 16 blocks per light session, one active / two during a swap');
+    for (const engine of engines) {
+      const m = new WebAssembly.Instance(module, {}).exports;
+      const req = new TextEncoder().encode(JSON.stringify({ engine, overrides: {} }));
+      const p = m.es_alloc(req.length);
+      new Uint8Array(m.memory.buffer, p, req.length).set(req);
+      const out = m.es_alloc(1024);
+      const sessions = [], sizes = [];
+      for (let i = 0; i < 2; i++) {
+        const l = m.es_new(p, req.length, 0, 0);
+        if (!l) throw new Error('unknown engine: ' + engine);
+        sessions.push(l);
+        for (let b = 0; b < 16; b++) m.es_process(l, out, 128);
+        sizes.push((m.memory.buffer.byteLength / 1048576).toFixed(3));
+      }
+      console.log(engine.padEnd(20), sizes.join('  '));
+      sessions.forEach(l => m.es_drop(l));
+      m.es_free(p, req.length);
+      m.es_free(out, 1024);
+    }
+  }
+  process.exit(0);
+}
 
 if (hashMode) {
   // FNV-1a over the output bytes and the latest telemetry frame every 32 blocks
@@ -77,14 +117,14 @@ if (compare.length || alts.length) {
       });
       const t = mods.map(() => []);
       for (let r = 0; r < reps; r++) ls.forEach(([m, l, o], k) => {
-        const n = blocks(0.25); const t0 = performance.now();
+        const n = blocks(0.25); const t0 = now();
         for (let b = 0; b < n; b++) m.es_process(l, o, 128);
-        t[k].push((performance.now() - t0) / 1000 / 0.25);
+        t[k].push((now() - t0) / 1000 / (n / 375));
       });
       const cols = t.map(a => median(a).toFixed(3));
       const ratios = t.slice(1).map(a => median(a.map((v, i) => v / t[0][i])).toFixed(3));
       console.log(`${name.padEnd(16)} ${q ? 'heavy' : 'light'} ${wot ? 'wot ' : 'idle'}  ${cols.join('  ')}  ratio ${ratios.join('  ')}`);
-      ls.forEach(([m, l]) => m.es_drop(l));
+      ls.forEach(([m, l, o]) => { m.es_drop(l); m.es_free(o, 1024); });
     }
   }
   process.exit(0);
@@ -104,9 +144,9 @@ for (const name of engines) {
       const runs = [];
       for (let r = 0; r < reps; r++) {
         const n = blocks(0.5);
-        const t0 = performance.now();
+        const t0 = now();
         for (let b = 0; b < n; b++) x.es_process(l, out, 128);
-        runs.push((performance.now() - t0) / 1000 / 0.5);
+        runs.push((now() - t0) / 1000 / (n / 375));
       }
       row.push(median(runs).toFixed(3) + ` (${Math.round(x.es_rpm(l))})`);
       x.es_drop(l);
