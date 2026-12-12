@@ -1,7 +1,7 @@
 //! Quasi-1D compressible flow in a pipe of varying cross-section.
 //! Finite volume, MUSCL-Hancock reconstruction, HLLC fluxes, wall friction and heat transfer.
 
-use crate::acoustics::Liner;
+use crate::acoustics::{Liner, Wall};
 use crate::gas::*;
 use crate::prof::{self, cat, cnt};
 
@@ -191,6 +191,7 @@ pub struct Pipe {
     /// muffler exit loss coefficient for this pipe on characteristics (None: the default)
     pub muffler_zeta: Option<f64>,
     liner: Vec<Liner>,
+    wall: Option<Wall>,
     liner_omega: f64,
     secs: Vec<Sec>,
     t_init: f64,
@@ -303,6 +304,7 @@ impl Pipe {
             wave: None,
             muffler_zeta: None,
             liner,
+            wall: crate::wave::kirchhoff_on().then(|| Wall::new(t_init, rho0, n)),
             liner_omega,
             secs: secs.to_vec(),
             t_init,
@@ -342,6 +344,7 @@ impl Pipe {
             let path = std::env::var("ENGSIM_WAVE_TRACE_FILE").unwrap_or_else(|_| "wave_trace.bin".into());
             wp.trace = Some(std::io::BufWriter::new(std::fs::File::create(path).unwrap()));
         }
+        self.wall = None;
         self.liner = Vec::new(); // the wave path applies its own crossing loss
         self.wave = Some(wp);
     }
@@ -613,6 +616,9 @@ impl Pipe {
                 mom_a[i] = rho * un;
                 ene_a[i] = rcv * tn + 0.5 * rho * un * un;
             }
+        }
+        if let Some(wall) = &mut self.wall {
+            wall.step(dt, &self.four_d, &self.rho, &mut self.mom, &mut self.ene);
         }
         for cell in &mut self.liner {
             cell.step(dt * self.liner_omega, &self.rho, &mut self.mom, &mut self.ene);

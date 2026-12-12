@@ -17,11 +17,11 @@ Every lumped restriction (throttles, valves, ports, wastegates, blow-off valves,
     mdot = CdA · p_up / sqrt(R T_up) · ψ(p_dn / p_up)
     ψ(x) = sqrt( 2γ/(γ−1) · (x^(2/γ) − x^((γ+1)/γ)) )
 
-With γ = 4/3 the exponents are 1.5 and 1.75. Below the critical pressure ratio (2/(γ+1))^(γ/(γ−1)) = (6/7)^4 ≈ 0.540 the flow is choked and ψ is held at its critical value. Above a pressure ratio of 0.99 the curve is replaced by a straight line to zero, so the flow is smooth through reversal. Each step, the mass moved through an orifice between two finite volumes is limited to half of the mass that would equalise their pressures:
+With γ = 4/3 the exponents are 1.5 and 1.75. Below the critical pressure ratio (2/(γ+1))^(γ/(γ−1)) = (6/7)^4 ≈ 0.540 the flow is choked and ψ is held at its critical value. Above a pressure ratio of 0.99 the curve is replaced by a straight line to zero, so the flow is smooth through reversal. Each step, the mass moved through an orifice between two finite volumes is limited to the estimated mass that would equalise their pressures. For a fixed upstream temperature this gives
 
     dm_eq = (p_1 − p_2) / (γ R T_up (1/V_1 + 1/V_2))
 
-This limiter is what keeps small volumes stable at audio-rate time steps.
+The requested transfer is the instantaneous flow rate times the step duration. We cap it at dm_eq. The old half-equilibrium cap imposed an extra resistance that increased with the time step. Valves, transfer ports, pockets and turbine scrolls also keep a donor reserve. This is a local estimate. Temperature changes, simultaneous flows and transport on the pipe grid still introduce time-step dependence.
 
 ### Volumes
 
@@ -72,6 +72,7 @@ Losses and filtering in a characteristic pipe:
       α = sqrt(ω ν / 2) / (r c) · (1 + (γ − 1)/sqrt(Pr))   nepers per metre
 
   for each pipe's radius r and gas temperature (ν from Sutherland's law for air at atmospheric pressure, Pr = 0.71). In the time domain this is exp(−a sqrt(s)) per crossing, with a = len · (1 + (γ − 1)/sqrt(Pr)) · sqrt(ν) / (r c). The sqrt(s) is approximated by seven first-order high-pass sections with poles at 20 Hz × 4^k; magnitude and phase are within 10% and 10 degrees of the exact form from 100 Hz to 20 kHz. The per-metre form was derived for this project from the wavenumber quoted in [arXiv 1812.11063](https://arxiv.org/pdf/1812.11063); see also [Weston 1953](https://www.ece.uvic.ca/~bctill/papers/numacoust/Weston_1953.pdf) for the wide-tube regime. Bulk (classical) absorption is under 2% of this at 10 kHz over these lengths and is left out.
+  On the grid, gas exchanges momentum with three passive wall velocities in each cell. Logarithmic quadrature at 40, 400 and 4000 Hz approximates the same square-root response. The finite band correction is 1/0.91. The gas and wall velocities exchange equal impulses. Dissipated kinetic energy remains in the gas as heat. Grid weights use the starting temperature and density, while the characteristic path tracks the mean temperature. Only the active solver applies wall loss. Packing and steady wall friction are separate effects. This targets the decay of resolved low modes. Numerical diffusion still affects the high end.
 - **Treble loss, fitted, not physical** (`TREBLE_HZ = 5000`). At high load, exhaust pulses steepen into true shocks in the model, and the open end radiates each one as a click. The grid solver does not produce them only because it damps waves shorter than about eight cells, which is a numerical effect. To match it, each crossing also passes a second-order Butterworth low-pass with cutoff 5 kHz × (1 m / length)^(1/4), read ahead by its own low-frequency delay so pipe lengths and tuning are unchanged. 5 kHz was fitted to the grid's spectra above 4 kHz. This term copies a numerical artifact and is labelled as fitted in the app.
 - **Mufflers.** The characteristic solver retains the exit restriction on the tailpipe dynamic head (`MUFFLER_ZETA = 7`, adjustable with `muffler_zeta`). Both solvers now model absorption in the chamber. See below.
 
@@ -98,7 +99,7 @@ Each cylinder (or rotor face) is a single zone of gas with mass m, internal ener
 
 - **Kinematics.** Slider-crank: the piston's distance below top dead centre is x(θ) = r + l − (r cos θ + sqrt(l² − r² sin² θ)), with crank radius r = stroke/2 and rod length l. V = V_c + A_p x, with the clearance volume from the compression ratio.
 - **Piston work.** Over each step the gas is compressed or expanded isentropically: E ← E · (V_0/V_1)^(γ−1), a cube root for γ = 4/3. The work E_0 − E_1 − p_atm (V_1 − V_0) goes to the crank (the piston's underside sees atmospheric pressure in a four-stroke and crankcase pressure in a two-stroke).
-- **Valves.** A poppet valve is an orifice with discharge coefficient 0.62 on the curtain area n π d L(θ), capped at 0.9 of the valve's own area. The lift curve is L(θ) = L_max · sin(π x)^1.4, with x running from 0 to 1 across the seat-to-seat window. On the pipe side the valve exchanges gas with a fixed 35 mm of port (all grid cells within it share the exchange in proportion to their mass), so valve flow does not depend on cell size. The exhaust orifice flow also carries the stochastic variation described below.
+- **Valves.** A poppet valve is an orifice with discharge coefficient 0.62 on the curtain area n π d L(θ), capped at 0.9 of the valve's own area. The lift curve is L(θ) = L_max · sin(π x)^1.4, with x running from 0 to 1 across the seat-to-seat window. On the pipe side the valve exchanges gas with 35 mm of port, limited to half the pipe. A partially covered edge cell contributes only its covered fraction. Outflow follows the participating mass and inflow follows the participating volume. The exhaust orifice flow also carries the stochastic variation described below.
 
 **Exhaust turbulence.** Each piston cylinder or rotary chamber has a separate seeded process. The same calculation runs at the exhaust ports of a two-stroke. For either direction of flow, the upstream ideal-gas density and the magnitude of the unperturbed orifice mass flow give a representative velocity U. The effective area S already includes the discharge coefficient.
 
@@ -123,7 +124,7 @@ The burn is planned at intake closing from the trapped fresh charge m_fresh and 
     advance   = 0.517 · duration − 8 degrees, clamped to 2..60
     heat      = heat_q · m_fresh · efficiency
 
-N is engine speed in rpm and g is unit-variance random noise, so cycles vary. heat_q is the heat released per kilogram of trapped air (default 2.5 MJ/kg; fuel's heating value over a stoichiometric air-fuel ratio, about 3 MJ/kg, less incomplete combustion). The efficiency also carries cycle-to-cycle variation, and very dilute charges (x_res above 0.32) burn partly or not at all. Definitions may scale the duration (`burn_scale`).
+N is engine speed in rpm and g is unit-variance random noise, so cycles vary. Each chamber draws burn variation from its own deterministic stream. Each microphone draws jet noise separately. Removing an output cannot change the burn. Seeds reproduce a run within this model version, though the sequence differs from older builds. heat_q is the heat released per kilogram of trapped air (default 2.5 MJ/kg; fuel's heating value over a stoichiometric air-fuel ratio, about 3 MJ/kg, less incomplete combustion). The efficiency also carries cycle-to-cycle variation, and very dilute charges (x_res above 0.32) burn partly or not at all. Definitions may scale the duration (`burn_scale`).
 
 The heat is released along a Wiebe curve, x_b = 1 − exp(−5 (θ/Δθ)³) (efficiency parameter 5, form factor 2), ended at 1.15 of the duration.
 
@@ -144,6 +145,8 @@ S_p is the mean piston speed (2 × stroke × revolutions per second), p_mot the 
 - **Four-stroke piston engines**, any number of cylinders and banks. Firing angles are given per cylinder (0 to 720 degrees). Banks are given as cylinder-axis directions, so V, flat, W, VR and radial layouts are all the same model with different geometry.
 - **Two-strokes** (`kind: "two_stroke"`). A 360-degree cycle. Each cylinder has its own crankcase gas, filled through reeds (open with the pressure difference, no reverse flow), a piston port, or a rotary disc, and compressed by the descending piston. The piston crown uncovers the exhaust and transfer ports, with open area following piston travel. The share of fresh charge in what leaves the exhaust port is taken as the square of its share in the cylinder (between perfect displacement and perfect mixing, an estimate); 80% of spilled fresh charge returns if the pipe's reflected wave pushes gas back before the port closes. Each cylinder can have a tapered expansion chamber (header, diffuser, belly, baffle cone, stinger) on the grid solver.
 - **Wankel rotaries** (`kind: "wankel"`). Each rotor face is a chamber with a 1080-degree cycle, three per rotor, 360 shaft degrees apart. Volume is sinusoidal in shaft angle, V = V_c + (V_d/2)(1 − cos(4π θ/1080°)), with displacement per chamber 3·sqrt(3)·e·R·w. Ports replace valves: a flow area that ramps open and shut as the rotor uncovers it. Wall heat uses the chamber's own wetted area and the flank's surface speed. Burn duration is scaled to the longer cycle, so a burn takes the same share of the cycle as in a piston engine; the rotary definitions also set `burn_scale` to 1.25 (an estimate) for the long, thin chamber. Apex-seal leakage is not modelled.
+
+Two-stroke inlet runners stay on the grid even with a shared throttle. The crankcase exchanges mass directly with the runner cells. In an expansion chamber, nominal grid spacing is limited to half the 35 mm port length so the returning pulse loses less detail on coarse grids.
 
 ## 5. Intake and exhaust plumbing (`engine.rs`, `spec.rs`)
 
@@ -201,6 +204,8 @@ A blower is a set of rotor pockets, each with its own gas. The rotors turn at a 
 3. opens to the outlet over the helix twist while still at inlet pressure, so outlet gas rushes back into it;
 4. is squeezed into the outlet as the lobes mesh, down to the carry-back volume, whose gas then expands back into the inlet.
 
+Pocket spacing follows the lobe pitch. The fill and discharge strokes each occupy at most 144 degrees. With two lobes this leaves 36 degrees between intake closure and discharge for the outlet to open and, in a screw machine, for compression. This is a geometric approximation.
+
 A Roots blower with two rotors of n lobes has 2n pockets per revolution, alternating between the rotors. The whine is the pulses of that backflow and refill, at pockets × rotor speed, with a size set by the pressure ratio; nothing is a programmed tone. The drive torque is the work the pockets' volume changes do on their gas, divided by a mechanical efficiency, plus shaft drag; so the Roots blower's isochoric (Δp·V) loss appears without being put in. Clearance leakage is one orifice from outlet to inlet. A bypass valve opens from outlet to inlet as manifold vacuum rises, through a lagged diaphragm. An intercooler is an orifice with a pressure loss that removes a share (its effectiveness) of the charge temperature above the coolant's. The pocket ports' discharge coefficient is 0.8.
 
 ### Turbochargers
@@ -226,6 +231,8 @@ In Drive the engine pushes a vehicle through a clutch and a gearbox.
 - **Tyres:** the driven wheels turn with the engine, and the tyre force rises with slip to a peak at 9% and falls to three-quarters of the peak by 49%. Peak grip is μ times the load on the driven wheels, with μ set by tyre era (0.85 for bias-ply tyres and anything before 1975, 1.15 for ZR-rated tyres from 2000, 1.0 otherwise) and load transfer from a centre of gravity at 0.2 of the wheelbase. A motorcycle's force is capped at 1 g as a stand-in for the wheelie limit.
 - **Traction control** trims the throttle so the tyres stay near the slip of peak grip; it only ever takes throttle away.
 - **Gearbox:** automatic upshifts at 0.96 of the redline with a 0.18 s throttle cut, downshifts when revs fall low.
+
+During the last 45% of a locked shift the clutch removes slip with a smoothstep envelope. Let k be the new overall ratio divided by tyre radius, J the crank inertia and M the vehicle mass. The full synchronizing impulse is (ω − kv)/(1/J + k²/M). Each partial impulse I reduces crank speed by I/J, changes road speed by kI/M and dissipates I(ω − kv) − ½I²(1/J + k²/M) as heat. The speeds in this expression are evaluated before the impulse. Stats.sync_heat tracks this synchronization loss, including launch lockup. It excludes ordinary slipping during launch. This reduced model assumes traction during synchronization and has no separate clutch temperature state.
 
 Not modelled: wheelies, gearbox and wheel inertia, downforce, torque converters.
 

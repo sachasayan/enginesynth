@@ -244,8 +244,7 @@ impl Turbo {
                 continue;
             }
             let mut m = orifice_mdot(s.area, px, tx, py) * dt;
-            let m_eq = (px - py) / (GAMMA * R_GAS * tx * (1.0 / vx + 1.0 / vy));
-            m = m.min(0.5 * m_eq).min(0.3 * mx).max(0.0);
+            m = exchange_mass(m, px - py, tx, vx, vy).min(0.3 * mx);
             let dhs = CP * tx * (1.0 - pow_gm1_g(py / px));
             let eta = if dhs > 1.0 {
                 let bsr = u_t / (2.0 * dhs).sqrt();

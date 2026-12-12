@@ -11,6 +11,7 @@
 //! What this gives up against the grid solver: entropy is one value per pipe (no hot slugs),
 //! friction and wall heat are lumped, and area changes are sudden steps at constant pressure.
 
+use crate::acoustics::wall_scale;
 use crate::gas::*;
 use crate::pipe::{Bc, EndFlux, Rad, Sec};
 use crate::prof::{self, cat, cnt};
@@ -64,10 +65,9 @@ fn band_limit() -> u8 {
 /// 2 kHz). Classical bulk absorption (f^2) is under 2% of this at 10 kHz for these lengths and is
 /// left out, as is molecular relaxation.
 pub const KIRCHHOFF: bool = true;
-fn kirchhoff_on() -> bool {
+pub(crate) fn kirchhoff_on() -> bool {
     std::env::var("ENGSIM_KIRCHHOFF").map(|v| v != "0").unwrap_or(KIRCHHOFF)
 }
-const PRANDTL: f64 = 0.71;
 
 /// exp(-a sqrt(s)) for small a: 1 - a sqrt(s), with sqrt(s) built from first-order high-passes
 /// s / (s + p_k) at poles 4^k x 20 Hz, weighted sqrt(p_k) ln(4) / pi (the integral
@@ -101,12 +101,6 @@ impl Kirch {
         }
         x - a * d
     }
-}
-
-/// Kinematic viscosity of air at temperature t (K) and atmospheric pressure: Sutherland's law.
-fn nu_air(t: f64) -> f64 {
-    let mu = 1.458e-6 * t.powf(1.5) / (t + 110.4);
-    mu * R_GAS * t / P_ATM
 }
 
 /// Second-order Butterworth low-pass (transposed direct form II), unity gain at zero frequency.
@@ -465,9 +459,9 @@ impl WavePipe {
         }
         if self.kirchhoff && (self.t_ref - self.kh_t).abs() > 0.02 * self.kh_t {
             self.kh_t = self.t_ref;
-            let nu = nu_air(self.t_ref);
+            let scale = wall_scale(self.t_ref);
             for s in self.segs.iter_mut() {
-                s.kh_a = s.len * (1.0 + GM1 / PRANDTL.sqrt()) * nu.sqrt() / (0.5 * s.dia * a_ref);
+                s.kh_a = s.len * scale / (0.5 * s.dia * a_ref);
             }
         }
         let bl_mode = self.band_limit;

@@ -1,4 +1,4 @@
-//! Excitation at the exhaust port and losses in a packed chamber.
+//! Exhaust-port excitation, pipe wall losses and muffler packing.
 //! These are reduced models. See docs/physics.md for the assumptions.
 use crate::gas::{Rng, GAMMA, R_GAS};
 use std::f64::consts::PI;
@@ -11,13 +11,8 @@ pub(crate) struct PortNoise {
 
 impl PortNoise {
     pub fn new(seed: u64, chamber: usize) -> Self {
-        // SplitMix64 finalizer. Distinct streams without taking random numbers
-        // from combustion or tying other chambers to this valve's open time.
-        let mut z = seed.wrapping_add(0x9e3779b97f4a7c15_u64.wrapping_mul(chamber as u64 + 1));
-        z = (z ^ (z >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94d049bb133111eb);
         Self {
-            rng: Rng((z ^ (z >> 31)).max(1)),
+            rng: Rng::stream(seed, chamber),
             state: 0.0,
         }
     }
@@ -112,9 +107,94 @@ impl Liner {
     }
 }
 
+/// Viscous + thermal boundary loss shared with the characteristic solver.
+/// Sutherland viscosity at atmospheric pressure, Prandtl number 0.71.
+pub(crate) fn wall_scale(t: f64) -> f64 {
+    let mu = 1.458e-6 * t.powf(1.5) / (t + 110.4);
+    let nu = mu * R_GAS * t / crate::gas::P_ATM;
+    (1.0 + crate::gas::GM1 / 0.71_f64.sqrt()) * nu.sqrt()
+}
+
+// A short logarithmic quadrature for sqrt(s). The grid already diffuses
+// short waves. Cover the resolved audio band with three relaxation poles.
+const POLES: [f64; 3] = [40.0, 400.0, 4000.0];
+
+/// Three wall velocities per cell. Their combined drag approximates
+/// 2 * wall_scale * sqrt(s) / radius. The factor two converts amplitude
+/// loss into a momentum sink, as for the muffler lining.
+pub(crate) struct Wall {
+    mass: [f64; 3],
+    rates: [f64; 3],
+    dt: f64,
+    motions: Vec<[f64; 3]>,
+}
+
+impl Wall {
+    pub fn new(t: f64, rho: f64, n: usize) -> Self {
+        // Finite-band correction chosen for the decay of the resolved
+        // low modes in the half-metre and one-metre tube checks.
+        let scale = rho * 2.0 * wall_scale(t) * 10_f64.ln() / (PI * 0.91);
+        Self {
+            mass: POLES.map(|hz| scale / (2.0 * PI * hz).sqrt()),
+            rates: [0.0; 3],
+            dt: 0.0,
+            motions: vec![[0.0; 3]; n],
+        }
+    }
+
+    pub fn step(&mut self, dt: f64, four_d: &[f64], rho: &[f64], mom: &mut [f64], ene: &mut [f64]) {
+        if dt != self.dt {
+            self.dt = dt;
+            self.rates = POLES.map(|hz| 1.0 - (-2.0 * PI * hz * dt).exp());
+        }
+        let a = self.rates;
+        let [b0, b1, b2] = std::array::from_fn(|i| a[i] * self.mass[i]);
+        let total = b0 + b1 + b2;
+        let n = self.motions.len();
+        let (four_d, rho, mom, ene) = (&four_d[..n], &rho[..n], &mut mom[..n], &mut ene[..n]);
+        for (i, v) in self.motions.iter_mut().enumerate() {
+            let ir = 0.5 * four_d[i];
+            // Solve all three velocities against the same final gas
+            // momentum. Positive weights keep u inside the input range.
+            let u = (mom[i] + ir * (b0 * v[0] + b1 * v[1] + b2 * v[2])) / (rho[i] + ir * total);
+            let mut work = 0.0;
+            for j in 0..3 {
+                let dv = a[j] * (u - v[j]);
+                work += self.mass[j] * dv * (v[j] + 0.5 * dv);
+                v[j] += dv;
+            }
+            mom[i] = rho[i] * u;
+            ene[i] -= ir * work;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wall_relaxation_is_passive_even_with_changing_time_steps() {
+        let mut wall = Wall::new(300., 1., 1);
+        let (mut mom, mut ene) = ([35.0], [250000.0]);
+        let mut kinetic = 0.5 * mom[0] * mom[0];
+        for i in 0..4000 {
+            let dt = if i % 2 == 0 { 1. / 48000. } else { 1. / 192000. };
+            wall.step(dt, &[80.], &[1.], &mut mom, &mut ene);
+            let mut energy = 0.;
+            let mut momentum = mom[0];
+            for (v, m) in wall.motions[0].iter().zip(wall.mass) {
+                momentum += 40. * m * v;
+                energy += 0.5 * 40. * m * v * v;
+            }
+            let next = energy + 0.5 * mom[0] * mom[0];
+            assert!(next <= kinetic + 1e-10);
+            assert!((momentum - 35.).abs() < 1e-9);
+            assert!((energy + ene[0] - 250000.).abs() < 1e-7);
+            kinetic = next;
+        }
+        assert!(mom[0] < 35.);
+    }
 
     // Statistics at controlled upstream velocity, independent of orifice
     // pressure-ratio implementation. Check both filtering and intensity.
