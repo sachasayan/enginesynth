@@ -90,11 +90,23 @@ with sync_playwright() as pw:
         p = page_(device_scale_factor=2)
         workers = []
         p.on('worker', lambda worker: workers.append(worker.url))
+        p.add_init_script("""window.AudioContext = new Proxy(window.AudioContext, {
+          construct(target, args) {
+            window.audioOptions = args[0];
+            return new target(...args);
+          }
+        })""")
         ready(p, '?engine=gm_ls9&quality=light&firstrun=0')
         check(any('calibration.js' in u for u in workers) and APP(p, '__app.benchRef > 0'), 'performance: worker calibration')
         p.evaluate('window.previewModel = __app.scene.model')
         start(p)
         p.wait_for_function('() => __app.engine.stats.blocks > 0 && __app.liveSpec')
+        check(APP(p, "audioOptions.latencyHint === 'interactive' && __app.ctx.sampleRate === 48000"),
+              'performance: request interactive playback at 48 kHz')
+        p.click('#btnAudioInfo')
+        p.wait_for_function("() => document.getElementById('playback').textContent.includes('Session dropouts')")
+        check(p.is_visible('#playback'), 'performance: browser playback diagnostics', p.inner_text('#playback'))
+        p.click('#btnAudioInfo')
         check(APP(p, '__app.scene.model === previewModel && __app.scene.model !== null'), 'performance: reuse matching preview')
         check(APP(p, """() => {
           const s = __app.engine.stats;

@@ -31,8 +31,8 @@ kbd { font-family: var(--mono); font-size: .85em; padding: 1px 6px; border: 1px 
 #load > div:first-child { display: flex; justify-content: space-between; }
 #loadval { font: 600 13px var(--mono); }
 #quality { color: #adb6c7; font: 12px var(--mono); margin-top: 8px; }
-#timing { white-space: pre-line; margin-top: 6px; font: 11px/1.55 var(--mono); color: var(--dim); }
-#quality:empty, #timing:empty { display: none; }
+#playback, #timing { white-space: pre-line; margin-top: 6px; font: 11px/1.55 var(--mono); color: var(--dim); }
+#quality:empty, #playback:empty, #timing:empty { display: none; }
 .chips { display: flex; background: var(--glass); border: 1px solid var(--line); border-radius: 999px; padding: 3px; backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); }
 .chips button { border: 0; background: none; padding: 6px 13px; border-radius: 999px; font-size: 12.5px; color: var(--dim); cursor: pointer; }
 .chips button.on { background: rgba(255,255,255,.12); color: var(--ink); }

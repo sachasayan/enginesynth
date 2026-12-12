@@ -311,11 +311,18 @@ function unlockAudio() {
   return S.ctx.resume();
 }
 function newAudioContext() {
-  // 48 kHz is what the simulator writes; latencyHint 0 asks for the shortest output buffer the device allows
-  for (const o of [{ sampleRate: 48000, latencyHint: 0 }, { sampleRate: 48000 }, {}]) {
+  // Keep the simulator at 48 kHz. The minimum buffer can underrun when the device requests audio in bursts.
+  for (const o of [{ sampleRate: 48000, latencyHint: 'interactive' }, { sampleRate: 48000 }, {}]) {
     try { return new AudioContext(o); } catch (e) { /* try the next, plainer request */ }
   }
   throw new Error('this browser refused to open an audio output');
+}
+function playbackStatus(ctx) {
+  if (!ctx) return '';
+  const stats = ctx.playbackStats ?? ctx.playoutStats;
+  const count = stats?.underrunEvents;
+  const buffer = ctx.baseLatency > 0 ? `Buffer ${Math.round(ctx.baseLatency * 1000)} ms · ` : '';
+  return buffer + 'Session dropouts ' + (Number.isFinite(count) ? count : 'unavailable');
 }
 function audioStatus() {
   const e = S.engine, st = (e && e.stats) || {};
@@ -1441,6 +1448,7 @@ function loop(now) {
     $('loadval').textContent = S.mock ? 'replay' : `${Math.round(100 * (st.load || 0))}%`;
     const lat = S.ctx ? Math.round(((S.ctx.baseLatency || 0) + (S.ctx.outputLatency || 0)) * 1000) : 0;
     $('quality').textContent = S.mock ? '' : `${st.quality || ''}${lat ? ' · ' + lat + ' ms out' : ''}`;
+    $('playback').textContent = S.mock ? '' : playbackStatus(S.ctx);
     $('timing').textContent = st.blocks
       ? `Over budget ${st.overBudget}/${st.blocks} · peak ${st.maxMs.toFixed(st.coarseClock ? 0 : 2)} ms
 Engine setup ${st.buildMs.toFixed(st.coarseClock ? 0 : 2)} ms${st.coarseClock ? ' · coarse clock' : ''}`

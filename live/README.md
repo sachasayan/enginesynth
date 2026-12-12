@@ -40,6 +40,11 @@ telemetry copy and post. The five `stats.histogram` bins count callback duration
 only a millisecond clock is available. It can undercount small overruns. The legacy `stats.dropped`
 counts overloaded reporting windows since the last rebuild. Neither count measures audible gaps.
 
+Live playback requests the browser's interactive buffer at 48 kHz. The minimum buffer can
+underrun on bursty devices even when average load is low. Buffer shows the browser's base
+latency, already included in the output estimate. Session dropouts counts browser-reported
+underruns across engine switches until reload. Browsers without this counter show “unavailable”.
+
 For performance-only changes, save the previous Wasm before building. Check the short throttle
 sequence across the library and longer drives of the LS9, Viper and W16 against the saved file.
 Any difference in stereo samples, telemetry, sequence or RPM fails the comparison.
