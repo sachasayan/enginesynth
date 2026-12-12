@@ -7,20 +7,25 @@ const module = await WebAssembly.compile(fs.readFileSync(new URL('../live/engsim
 
 // the two globals an AudioWorkletGlobalScope gives worklet.js
 let Processor = null;
-const procPort = { peer: null, onmessage: null, queue: [], postMessage(m) { this.peer ? this.peer.onmessage({ data: m }) : this.queue.push(m); } };
+const makePort = () => ({ peer: null, onmessage: null, queue: [], postMessage(m) { this.peer ? this.peer.onmessage({ data: m }) : this.queue.push(m); } });
 globalThis.sampleRate = 48000;
-globalThis.AudioWorkletProcessor = class { constructor() { this.port = procPort; } };
+globalThis.AudioWorkletProcessor = class { constructor() { this.port = makePort(); } };
 globalThis.registerProcessor = (name, cls) => { Processor = cls; };
 await import('../live/worklet.js');
 const { LiveEngine } = await import('../live/engine.js');
 
-const proc = new Processor({ processorOptions: { module } });
-const nodePort = { onmessage: null, postMessage(m) { procPort.onmessage({ data: m }); } };
-const node = { port: nodePort };
-const eng = new LiveEngine({ sampleRate: 48000 }, node, 'light');
-procPort.peer = nodePort;
-for (const m of procPort.queue) nodePort.onmessage({ data: m });
-await eng._ready;
+async function session() {
+  const proc = new Processor({ processorOptions: { module } });
+  const procPort = proc.port;
+  const nodePort = { onmessage: null, postMessage(m) { procPort.onmessage({ data: m }); } };
+  const node = { port: nodePort };
+  const eng = new LiveEngine({ sampleRate: 48000 }, node, 'light');
+  procPort.peer = nodePort;
+  for (const m of procPort.queue) nodePort.onmessage({ data: m });
+  await eng._ready;
+  return { eng, proc, nodePort };
+}
+const { eng, proc, nodePort } = await session();
 
 let fails = 0;
 const check = (name, ok, detail = '') => { console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${detail ? ': ' + detail : ''}`); if (!ok) fails++; };
@@ -34,7 +39,7 @@ check('setLiftoffPops clamps and ignores non-numbers', JSON.stringify(sent.map(m
 
 // 2. a blip to the limiter and a lift, at 0 and at 1: flashes in the afterfire telemetry
 const outL = new Float32Array(128), outR = new Float32Array(128);
-async function blip(level, engine) {
+async function blip(level, engine, { eng, proc }) {
   eng.setLiftoffPops(level);
   const header = await eng.setEngine(engine);      // the 'new' message carries the setting
   const af = header.afterfire;
@@ -58,7 +63,18 @@ async function blip(level, engine) {
   return { header, flashes, bad, peak, firstT, lastT, maxGlow, frames, rpm: eng.frame[2], floats: eng.frame.length };
 }
 for (const engine of ['v8_cross', 'i4']) {
-  const a = await blip(0, engine), b = await blip(1, engine), c = await blip(0, engine);
+  // A same-engine rebuild carries over rpm and fades the old engine for 5 ms.
+  // Start the two comparison runs identically, then exercise live rebuilds too.
+  const off = await session(), on = await session();
+  const a = await blip(0, engine, off);
+  const b = await blip(1, engine, on);
+  const c = await blip(0, engine, on);
+  if (engine === 'v8_cross') {
+    const warm = await blip(1, engine, off);
+    check('V8: enabled after a warm rebuild, flashes confined to lift', warm.bad === 0 &&
+      warm.flashes > 0 && warm.flashes <= 14 && warm.firstT > 0 && warm.lastT < 2,
+      warm.flashes + ' flashes');
+  }
   console.log(`${engine}: level 0: ${a.flashes} flashes, peak glow ${a.maxGlow.toFixed(2)}; level 1: ${b.flashes} flashes between ${b.firstT.toFixed(2)} and ${b.lastT.toFixed(2)} s after the lift, peak glow ${b.maxGlow.toFixed(2)}, output peak ${b.peak.toFixed(2)}; rpm at the end ${a.rpm.toFixed(0)} / ${b.rpm.toFixed(0)} (idle ${a.header.spec.idle})`);
   check(`${engine}: nothing at 0, before and after a run at 1`, a.flashes === 0 && a.maxGlow === 0 && c.flashes === 0);
   check(`${engine}: a handful of flashes at 1, all after the lift and within 2 s of it`, b.flashes >= 2 && b.flashes <= 14 && b.firstT > 0 && b.lastT < 2.0);
@@ -66,7 +82,7 @@ for (const engine of ['v8_cross', 'i4']) {
 }
 // 3. changing it while running reaches the simulator (no rebuild): set 1 mid-run, lift, expect flashes
 {
-  await blip(0, 'i4');
+  await blip(0, 'i4', { eng, proc });
   const header = eng.header, af = header.afterfire; let flashes = 0, prev = 0;
   for (let b = 0; b < 6 * 375; b++) {
     if (b === 100) { eng.setThrottle(1); eng.setLiftoffPops(1); }
