@@ -644,6 +644,15 @@ export const darkSteel = new THREE.MeshStandardMaterial({ color: 0x767d88, metal
 export const alu = new THREE.MeshStandardMaterial({ color: 0xbfc5cd, metalness: 1.0, roughness: 0.36 });
 export const glass = new THREE.MeshStandardMaterial({ color: 0xb9d4ff, metalness: 0.0, roughness: 0.05, transparent: true, opacity: 0.06, depthWrite: false, side: THREE.DoubleSide });
 
+// Additive glow needs no back-to-front sorting. Draw both sides together,
+// keeping a separate colour for each chamber or port. Glass still uses two passes.
+function makeGlowMaterial() {
+  return new THREE.MeshBasicMaterial({
+    color: 0x000000, transparent: true, blending: THREE.AdditiveBlending,
+    depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true,
+  });
+}
+
 // Gas-carrying parts: a dark glass shell (fresnel rim and a highlight give the shape) around
 // glowing gas. The gas colour comes per vertex (pipes) or as one colour (volumes); it is
 // brightest where the view passes through the middle of the tube. The ghost variant is
@@ -806,7 +815,7 @@ function buildCylinder(L, c) {
   piston.add(xCyl(0.08 * B, -0.40 * B, 0.40 * B, steel, 20));
   g.add(piston);
   // combustion glow between crown and head
-  const glowMat = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+  const glowMat = makeGlowMaterial();
   const glow = new THREE.Mesh(new THREE.CylinderGeometry(0.47 * B, 0.47 * B, 1, 40), glowMat);
   glow.renderOrder = 1;
   g.add(glow);
@@ -846,7 +855,7 @@ function buildCylinder(L, c) {
       const frameMat = new THREE.MeshBasicMaterial({ color: colour.clone().multiplyScalar(0.15), toneMapped: true });
       const frame = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, true, 'catmullrom', 0.02), 60, 0.0013, 5, true), frameMat);
       const fillGeo = new THREE.CylinderGeometry(R, R, y1 - y0, 12, 1, true, centre - width / 2 + (c.s < 0 ? Math.PI : 0), width);
-      const fillMat = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+      const fillMat = makeGlowMaterial();
       const fill = new THREE.Mesh(fillGeo, fillMat);
       fill.position.y = 0.5 * (y0 + y1);
       g.add(frame, fill);
@@ -1261,7 +1270,7 @@ function buildWankel(L, opts) {
         ci.push(a, a + 1, b, a + 1, b + 1, b, a + 2, b + 2, a + 3, a + 3, b + 2, b + 3, a, b, a + 2, a + 2, b, b + 2, a + 1, a + 3, b + 1, a + 3, b + 3, b + 1);
       }
       cg.setIndex(ci);
-      const mat = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+      const mat = makeGlowMaterial();
       const mesh = new THREE.Mesh(cg, mat);
       mesh.frustumCulled = false;
       mesh.renderOrder = 1;
