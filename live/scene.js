@@ -24,7 +24,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { Reflector } from 'three/addons/objects/Reflector.js';
 import { EngineModel, config } from '../viz/engine-model.js';
-import { SoundFloor } from '../viz/wave-studies.js';
+import { SoundFloor, PulseClock } from '../viz/wave-studies.js';
 
 /** Warm-up: an overall factor on the engine's and pipes' glow, so an idling engine looks restrained
  *  and a hard-run one blazes. Not a simulation of heat: a smoothed state that rises with engine
@@ -325,6 +325,15 @@ export class LiveScene {
     this.model = null;
   }
 
+  /** The unplayed preview has never received a spectrum. Start the pulse clock
+   *  afresh, just as a rebuilt floor would, without re-uploading its meshes. */
+  startPreview() {
+    this.floor.clock = new PulseClock(this.model.H);
+    this.emitAcc.fill(0);
+    this.pAge.fill(1e9);
+    this.setView(this.viewName);
+  }
+
   /** Replace the engine. Disposes the old model's GPU resources. Throws if this kind of engine cannot be drawn. */
   setHeader(header) {
     const first = !this.model && !this.hadModel;
@@ -521,6 +530,7 @@ export class LiveScene {
     }
     // particles
     const pos = this.pPos, col = this.pCol;
+    let first = MAX_PART, last = -1;
     for (let i = 0; i < MAX_PART; i++) {
       if (this.pAge[i] >= this.pLife[i]) { if (col[4 * i + 3] !== 0) col[4 * i + 3] = 0; continue; }
       this.pAge[i] += dt;
@@ -529,12 +539,22 @@ export class LiveScene {
       this.pVel[3 * i] *= drag; this.pVel[3 * i + 1] = this.pVel[3 * i + 1] * drag + (this.pKind[i] ? 0.02 : 0.012); this.pVel[3 * i + 2] *= drag;
       pos[3 * i] += this.pVel[3 * i] * dt; pos[3 * i + 1] += this.pVel[3 * i + 1] * dt; pos[3 * i + 2] += this.pVel[3 * i + 2] * dt;
       this.pSize[i] *= 1 + dt * (this.pKind[i] ? 3.0 : 2.4);
-      if (f >= 1) col[4 * i + 3] = 0; else col[4 * i + 3] *= 1 - dt / this.pLife[i] * (this.pKind[i] ? 2.5 : 1.8);
+      if (f >= 1) col[4 * i + 3] = 0;
+      else {
+        col[4 * i + 3] *= 1 - dt / this.pLife[i] * (this.pKind[i] ? 2.5 : 1.8);
+        if (first > i) first = i;
+        last = i;
+      }
     }
     const g = this.points.geometry;
-    g.attributes.position.needsUpdate = true;
-    g.attributes.aColor.needsUpdate = true;
-    g.attributes.aSize.needsUpdate = true;
+    // Outside the live span all colours contribute exactly zero to the
+    // additive pass. Keep ring order, including gaps and wraparound.
+    g.setDrawRange(first, Math.max(0, last - first + 1));
+    if (last >= first) {
+      g.attributes.position.needsUpdate = true;
+      g.attributes.aColor.needsUpdate = true;
+      g.attributes.aSize.needsUpdate = true;
+    }
 
     // camera
     this.camera.position.sub(this.shake);

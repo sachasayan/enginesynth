@@ -12,12 +12,13 @@
 // debug=1 (status line and test beeps), slow=<k> (test hook: make the simulator k times as costly,
 // to stand in for a slower device).
 //
-// Start-up: the page loads the simulator, benchmarks one engine on the main thread to estimate
+// Start-up: the page loads the simulator, benchmarks one engine in a worker to estimate
 // this device's speed, and draws the chosen engine from a preview session (no audio yet). The
 // AudioContext is created inside the handler of the press that starts it (the Space key, or a
 // click or tap on the space-bar key cap), which iOS needs; the engine is then created on the audio
 // thread. That key cap stays where it is and is the throttle from then on.
 
+import { pipeWork } from './cost.js';
 import { LiveScene } from './scene.js';
 import { pressureColor, chargeColor, config } from '../viz/engine-model.js';
 import { FirstRun } from './firstrun.js';
@@ -86,12 +87,9 @@ function loadFailed(what, e) {
 }
 
 // ------------------------------------------------------------------ device speed and engine cost
-// Audio-thread cost of each engine at the light quality level, predicted from its spec alone, in
-// seconds of computing per second of sound on the machine the fit was made on. Fitted (least
-// squares on relative error) to the WebAssembly loads of all 61 engines measured in node on an M4:
-// mean error 12%, worst 28%. One engine is benchmarked on this device at load to scale it; once an
-// engine has run, the audio thread's own load figures replace the benchmark.
-const COST = { base: 0.0356, unit: 0.0372, itbUnit: 0.0068 };
+// Relative Light costs fitted to the 86 stock presets with SIMD. The i4
+// benchmark scales these to this device. Live worklet measurements take
+// precedence once available. New presets can use a rough per-unit fallback.
 const REF_ENGINE = 'i4';
 const TOO_HEAVY = 0.85;   // predicted light-level load above which an engine is marked as not keeping up
 const HEAVY_OVER_LIGHT = 2.6;   // typical heavy/light load ratio (2.2 to 3.3 across the library)
@@ -99,8 +97,12 @@ const presetOf = (name) => S.presets.find((p) => p.name === name);
 function costOf(name) {
   const p = presetOf(name);
   if (!p) return null;
-  const n = p.units || (p.spec.firing || []).length || 1;
-  return COST.base + COST.unit * n + COST.itbUnit * n * (p.spec.itb ? 1 : 0);
+  const work = pipeWork[name];
+  if (!work) return 0.05 + 0.07 * (p.units || p.cylinders || 1);
+  const [cells, segments] = work;
+  // Rotaries have three working chambers for every mechanical unit.
+  return 0.023 + 0.00108 * cells + 0.0095 * segments + 0.0142 * p.units
+    + 0.0066 * p.cylinders + (p.induction ? 0.024 : 0);
 }
 /** Light-level audio load expected for this engine on this device (null when unknown). */
 function predictLoad(name) {
@@ -110,13 +112,8 @@ function predictLoad(name) {
   return c === null || !f ? null : c * f;
 }
 async function benchmarkDevice(LE) {
-  // best of three short runs, so a cold start (unoptimised code, loading work) does not count
-  let best = Infinity;
-  for (let k = 0; k < 3; k++) {
-    await new Promise((r) => setTimeout(r, 0));
-    best = Math.min(best, await LE.measure(REF_ENGINE, {}, 0));
-    setLoad(0.55 + 0.15 * k);
-  }
+  // Use the best warm result so compilation or a busy interval cannot set the default.
+  const best = await LE.measure(REF_ENGINE, {}, 0, 3, trial => setLoad(0.4 + 0.15 * trial));
   S.benchRef = best;
   S.benchFactor = best / costOf(REF_ENGINE);
   S.factor = S.benchFactor;
@@ -166,7 +163,7 @@ async function boot() {
     if (!S.presets.length) throw new Error('no engines found');
     setLoad(0.4);
   } catch (e) { loadFailed('The engine simulator could not be loaded', e); return; }
-  // Draw an engine before the benchmark, so the floor is there to spread while the rest loads: the
+  // Draw an engine during the benchmark, so the floor is there to spread while the rest loads: the
   // one asked for, or the first choice. If the benchmark then says this device needs a lighter
   // default, that one is drawn instead.
   const want = PAGE_ENGINE || Q.get('engine');
@@ -174,10 +171,12 @@ async function boot() {
   let first = presetOf(want) ? want : PREFERRED.find(presetOf) || S.presets[0].name;
   const draw = async (name) => { if (LiveEngine.preview) await showPreview(name, {}); };
   S.name = first;
-  try { await draw(first); } catch (e) { loadFailed('The engine could not be built', e); return; }
-  placeKey();
-  setLoad(0.5);
-  try { if (!S.mock) await benchmarkDevice(LiveEngine); } catch (e) { loadFailed('The engine simulator could not be loaded', e); return; }
+  try {
+    await Promise.all([
+      S.mock ? null : benchmarkDevice(LiveEngine),
+      draw(first).then(() => { placeKey(); setLoad(0.5); }),
+    ]);
+  } catch (e) { loadFailed('The engine could not be prepared', e); return; }
   S.name = presetOf(want) ? want : defaultEngine();
   for (const e of document.querySelectorAll('.ecount')) e.textContent = String(S.presets.length);
   buildPicker();
@@ -225,7 +224,12 @@ function showHeader(h) {
   const sp = h.spec, n = sp.firing.length;
   S.header = h;
   try {
-    S.scene.setHeader(h);
+    // Only reuse the initial preview with the exact same geometry, quality
+    // and telemetry layout. The live header still owns all frame matching.
+    const reuse = S.starting && S.scene.model && S.preview &&
+      S.scene.model.H === S.preview.header && JSON.stringify(S.preview.header) === JSON.stringify(h);
+    if (reuse) S.scene.startPreview();
+    else S.scene.setHeader(h);
   } catch (e) {
     // the drawing code does not know every kind of engine yet; the sound does not depend on it
     S.scene.clear();
@@ -368,6 +372,7 @@ async function startEngine(resumed) {
   S.engine.addEventListener('rebuild', onRebuild);
   S.engine.addEventListener('stats', onStats);
   onRebuild();
+  S.preview = null;
   syncFuel();
   if (S.mock) {
     $('wsnote').textContent = 'This is a replay of a recording, so the workshop and the throttle are inactive. Open the page without ?mock=1 for the live engine.';
@@ -420,12 +425,12 @@ const WD = { hot: 0, skip: 1, noticeFor: null, hotSince: null, cool: 0, kept: ne
 function onStats() {
   const e = S.engine;
   if (!e || S.mock || !e.header) return;
-  if (WD.skip > 0) { WD.skip--; return; }   // the report that straddles a rebuild
+  if (WD.skip > 0) { WD.skip--; return; }   // allow the new engine to settle
   const load = e.stats.load, name = e.engine, stock = !Object.keys(e.overrides || {}).length;
   S.lastLoad = load;
   if (stock) {
     // what this engine really costs here; the first engine run at the light level also rescales
-    // every prediction (the audio thread can be slower than the main-thread benchmark)
+    // every prediction (the audio thread can be slower than the calibration worker)
     const o = S.observed[name] || (S.observed[name] = {});
     const lvl = e.level;
     o[lvl] = o[lvl] === undefined ? load : 0.6 * o[lvl] + 0.4 * load;
@@ -561,7 +566,8 @@ function haystack(p) {
 }
 const BR = { open: false, filter: 'all', q: '', active: null, shown: [] };
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
-const isPhone = () => window.matchMedia('(max-width: 760px)').matches;
+const phoneLayout = window.matchMedia('(max-width: 760px)');
+const isPhone = () => phoneLayout.matches;
 function frameEngine() {
   if (!S.started || !S.scene) return;
   if (isPhone()) {
@@ -1298,6 +1304,16 @@ const LUT = (() => {
 function drawAudio() {
   const an = S.analyser;
   if (!an) return;
+  if (!isPhone()) drawScope(an);
+  // Keep both FFTs and the scrolling history active even with the scope hidden.
+  if (!S.spectrum) return;
+  S.spectrum.read();
+  if (!S.liveSpec) S.liveSpec = new LiveSpectro(spec, S.spectrum, LUT);
+  const now = performance.now(), h = S.engine && S.engine.header;
+  S.liveSpec.draw(Math.min(0.1, (now - (S.specT || now)) / 1000), h ? S.rpm / 60 * h.spec.firing.length * 360 / (h.cycle_deg || 720) : 0);
+  S.specT = now;
+}
+function drawScope(an) {
   if (!timeBuf) timeBuf = new Float32Array(an.fftSize);
   an.getFloatTimeDomainData(timeBuf);
   // scope: start at a rising zero crossing so the trace holds still
@@ -1314,15 +1330,13 @@ function drawAudio() {
     if (x === 0) sctx.moveTo(x, y); else sctx.lineTo(x, y);
   }
   sctx.strokeStyle = '#ffd9a8'; sctx.lineWidth = 2.5; sctx.shadowColor = 'rgba(255,150,60,.8)'; sctx.shadowBlur = 12; sctx.stroke(); sctx.shadowBlur = 0;
-  // spectrogram (live/spectro.js): log frequency, 30 Hz to 12 kHz, five seconds, newest at the right,
-  // with the spectrum of the moment in a gutter and marks at multiples of the firing frequency
-  if (!S.spectrum) return;
-  S.spectrum.read();
-  if (!S.liveSpec) S.liveSpec = new LiveSpectro(spec, S.spectrum, LUT);
-  const now = performance.now(), h = S.engine && S.engine.header;
-  S.liveSpec.draw(Math.min(0.1, (now - (S.specT || now)) / 1000), h ? S.rpm / 60 * h.spec.firing.length * 360 / (h.cycle_deg || 720) : 0);
-  S.specT = now;
 }
+
+function setReading(id, value) {
+  const node = $(id), text = String(Math.round(value));
+  if (node.textContent !== text) node.textContent = text;
+}
+
 const legendCss = (c) => `rgb(${c.map((v) => Math.round(255 * Math.pow(Math.min(1, v / (1 + 0.25 * v)), 1 / 2.2))).join(',')})`;
 /** Boosted engines: the charge air (compressor or blower outlet to the intake valves) has its own
  *  colour scale in the picture (viz/engine-model.js chargeColor); its row of the legend shows it. */
@@ -1387,9 +1401,9 @@ function loop(now) {
     S.torque += (torque - S.torque) * (1 - Math.exp(-dt / 0.22));
     const kw = Math.max(0, S.torque * S.rpm * Math.PI / 30 / 1000);
     drawTach(S.rpm, gear, speed, cut);
-    $('rTorque').textContent = Math.round(S.torque);
-    $('rPower').textContent = Math.round(kw);
-    $('rHp').textContent = Math.round(kw * 1.341);
+    setReading('rTorque', S.torque);
+    setReading('rPower', kw);
+    setReading('rHp', kw * 1.341);
     $('cut').style.visibility = cut ? 'visible' : 'hidden';
     const sw = h.spec.cam_switch_rpm || 0;
     if (sw > 0) {
@@ -1427,6 +1441,10 @@ function loop(now) {
     $('loadval').textContent = S.mock ? 'replay' : `${Math.round(100 * (st.load || 0))}%`;
     const lat = S.ctx ? Math.round(((S.ctx.baseLatency || 0) + (S.ctx.outputLatency || 0)) * 1000) : 0;
     $('quality').textContent = S.mock ? '' : `${st.quality || ''}${lat ? ' · ' + lat + ' ms out' : ''}`;
+    $('timing').textContent = st.blocks
+      ? `Over budget ${st.overBudget}/${st.blocks} · peak ${st.maxMs.toFixed(st.coarseClock ? 0 : 2)} ms
+Engine setup ${st.buildMs.toFixed(st.coarseClock ? 0 : 2)} ms${st.coarseClock ? ' · coarse clock' : ''}`
+      : '';
     $('loadval').style.color = (st.load || 0) > 0.9 ? '#ff8a6a' : '';
   }
   PIC.sample(dtMs, performance.now() - t0);

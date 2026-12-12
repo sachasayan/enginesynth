@@ -18,3 +18,35 @@ python3 -m http.server 47613 --bind 127.0.0.1
 - The rest is the interface.
 
 The audio context must run at 48 kHz: `new AudioContext({sampleRate: 48000})`.
+
+## Calibration and load reporting
+
+The calibration worker instantiates the same compiled module as the page with its own memory.
+It measures 60 blocks after 20 warmup blocks. Startup takes the best of three runs on the inline four.
+Browsers that cannot start a module worker run the same trials in short batches on the page.
+Light predictions use stock grid cell and wave segment counts, calibrated to the device.
+Actual worklet observations take precedence. When changing presets, geometry or the Light solver,
+regenerate the counts from the repository root and check the prediction error in Chromium.
+
+```sh
+(cd sim && cargo run --release --features prof --example live_cost) > live/cost.js
+python3 tools/public_test.py performance predict
+```
+
+The Audio panel reports the latest window of callbacks. `stats.buildMs` times engine construction
+through header preparation, separately from rendering. `stats.maxMs` and `stats.load` include the
+telemetry copy and post. The five `stats.histogram` bins count callback durations up to 50%, 100%,
+150%, 200% and above 200% of the block budget. `stats.overBudget` allows 1 ms for rounding when
+only a millisecond clock is available. It can undercount small overruns. The legacy `stats.dropped`
+counts overloaded reporting windows since the last rebuild. Neither count measures audible gaps.
+
+For performance-only changes, save the previous Wasm before building. Check the short throttle
+sequence across the library and longer drives of the LS9, Viper and W16 against the saved file.
+Any difference in stereo samples, telemetry, sequence or RPM fails the comparison.
+
+```sh
+node tools/live_equivalence.mjs previous.wasm
+node tools/live_equivalence.mjs previous.wasm --heavy
+node tools/live_equivalence.mjs previous.wasm --drive
+node tools/worklet_test.mjs
+```

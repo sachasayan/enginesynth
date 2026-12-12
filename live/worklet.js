@@ -14,16 +14,24 @@ class EngineProcessor extends AudioWorkletProcessor {
     // test hook (LiveEngine.slow): extra copies of the engine whose output is thrown away
     this.slow = Math.max(1, (options.processorOptions && options.processorOptions.slow) | 0);
     this.shadows = [];
-    this.busy = 0; this.frames = 0; this.t0 = this.now();
+    this.preciseClock = typeof globalThis.performance?.now === 'function';
+    this.histogram = new Uint32Array(5);
+    this.resetStats();
     this.port.onmessage = (e) => this.message(e.data);
     this.port.postMessage({ type: 'ready' });
   }
-  now() { return (globalThis.performance && performance.now) ? performance.now() : Date.now(); }
+  now() { return this.preciseClock ? performance.now() : Date.now(); }
+  resetStats() {
+    this.busy = this.frames = this.maxMs = this.overBudget = 0;
+    this.histogram.fill(0);
+    this.t0 = this.now();
+  }
   bytes(ptr, len) { return new Uint8Array(this.x.memory.buffer, ptr, len).slice(); }
   message(m) {
     const x = this.x;
     switch (m.type) {
       case 'new': {
+        const started = this.now();
         const p = x.es_alloc(m.req.length);
         new Uint8Array(x.memory.buffer, p, m.req.length).set(m.req);
         const l = x.es_new(p, m.req.length, m.quality, m.startRpm || 0);
@@ -56,7 +64,10 @@ class EngineProcessor extends AudioWorkletProcessor {
         if (m.liftoffPops !== undefined) x.es_set_liftoff_pops(l, m.liftoffPops);
         if (m.blowoff != null && x.es_set_blowoff) x.es_set_blowoff(l, { none: 0, recirc: 1, vent: 2 }[m.blowoff]);
         if (m.whistle != null && x.es_set_whistle) x.es_set_whistle(l, m.whistle);
-        this.port.postMessage({ type: 'header', id: m.id, header: this.bytes(x.es_header_ptr(l), x.es_header_len(l)) });
+        const header = this.bytes(x.es_header_ptr(l), x.es_header_len(l));
+        const buildMs = this.now() - started;
+        this.port.postMessage({ type: 'header', id: m.id, header, buildMs }, [header.buffer]);
+        this.resetStats();
         break;
       }
       case 'throttle': if (this.l) x.es_set_throttle(this.l, m.value); break;
@@ -102,7 +113,6 @@ class EngineProcessor extends AudioWorkletProcessor {
         this.outgoing = 0;
       }
     }
-    this.busy += this.now() - t;
     const seq = x.es_frame_seq(this.l);
     if (seq !== this.seq) {
       this.seq = seq;
@@ -110,11 +120,23 @@ class EngineProcessor extends AudioWorkletProcessor {
       this.port.postMessage({ type: 'frame', frame: f }, [f.buffer]);
     }
     // Report once per second of audio, sooner on overloaded devices.
-    const wallNow = this.now() - this.t0;
+    // Include telemetry copying and posting. These are compute overruns, not
+    // observed dropouts. A coarse clock can round a short callback up by 1 ms.
+    const end = this.now(), elapsed = Math.max(0, end - t), budget = n * 1000 / sampleRate;
+    this.busy += elapsed;
+    this.maxMs = Math.max(this.maxMs, elapsed);
+    if (elapsed > budget + (this.preciseClock ? 0 : 1)) this.overBudget++;
+    const ratio = elapsed / budget;
+    this.histogram[ratio <= 0.5 ? 0 : ratio <= 1 ? 1 : ratio <= 1.5 ? 2 : ratio <= 2 ? 3 : 4]++;
+    const wallNow = end - this.t0;
     this.frames += n;
     if (this.frames >= sampleRate || (wallNow >= 1000 && this.frames >= sampleRate / 10)) {
-      this.port.postMessage({ type: 'stats', load: this.busy / (this.frames / sampleRate * 1000), wall: wallNow });
-      this.busy = 0; this.frames = 0; this.t0 = this.now();
+      this.port.postMessage({
+        type: 'stats', load: this.busy / (this.frames / sampleRate * 1000), wall: wallNow,
+        maxMs: this.maxMs, overBudget: this.overBudget, histogram: this.histogram.slice(),
+        coarseClock: !this.preciseClock,
+      });
+      this.resetStats();
     }
     return true;
   }

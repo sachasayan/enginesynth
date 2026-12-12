@@ -15,6 +15,35 @@ async function mainExports() {
 const text = (x, p, n) => new TextDecoder().decode(new Uint8Array(x.memory.buffer, p, n));
 const request = (engine, overrides) => new TextEncoder().encode(JSON.stringify({ engine, overrides: overrides || {} }));
 
+// Use the same 20 warmup and 60 timed blocks in both environments. When
+// falling back to the page, yield between short batches outside the timer.
+export async function measureSession(x, req, quality, yieldToPage = false) {
+  const p = x.es_alloc(req.length);
+  new Uint8Array(x.memory.buffer, p, req.length).set(req);
+  const l = x.es_new(p, req.length, quality, 3000);
+  x.es_free(p, req.length);
+  if (!l) throw new Error('unknown engine or bad overrides');
+  const out = x.es_alloc(128 * 8);
+  try {
+    x.es_set_throttle(l, 1);
+    let elapsed = 0;
+    for (const warm of [true, false]) {
+      const blocks = warm ? 20 : 60;
+      const batch = yieldToPage ? 4 : blocks;
+      for (let i = 0; i < blocks; i += batch) {
+        if (yieldToPage) await new Promise(resolve => setTimeout(resolve, 0));
+        const t = performance.now();
+        for (let b = 0; b < batch; b++) x.es_process(l, out, 128);
+        if (!warm) elapsed += performance.now() - t;
+      }
+    }
+    return elapsed / (60 * 128 / 48000 * 1000);
+  } finally {
+    x.es_drop(l);
+    x.es_free(out, 128 * 8);
+  }
+}
+
 export class LiveEngine extends EventTarget {
   /** All built-in engines: [{name, label, cylinders, layout, redline, idle, itb, litres, spec}] */
   static async presets() {
@@ -22,21 +51,39 @@ export class LiveEngine extends EventTarget {
     return JSON.parse(text(x, x.es_presets_ptr(), x.es_presets_len()));
   }
 
-  /** How much of real time one core needs for this engine at a quality level (0 light, 1 heavy). */
-  static async measure(engine, overrides, quality) {
-    const x = await mainExports();
+  /** How much of real time one core needs at a quality level (0 light, 1 heavy). */
+  static async measure(engine, overrides, quality, trials = 1, progress = () => {}) {
     const req = request(engine, overrides);
-    const p = x.es_alloc(req.length); new Uint8Array(x.memory.buffer, p, req.length).set(req);
-    const l = x.es_new(p, req.length, quality, 3000); x.es_free(p, req.length);
-    if (!l) throw new Error('unknown engine or bad overrides: ' + engine);
-    const out = x.es_alloc(128 * 8);
-    x.es_set_throttle(l, 1);
-    for (let i = 0; i < 20; i++) x.es_process(l, out, 128);
-    const blocks = 60, t0 = performance.now();
-    for (let i = 0; i < blocks; i++) x.es_process(l, out, 128);
-    const load = LiveEngine.slow * (performance.now() - t0) / (blocks * 128 / 48000 * 1000);
-    x.es_drop(l); x.es_free(out, 128 * 8);
-    return load;
+    let best = Infinity, done = 0;
+    const record = load => {
+      best = Math.min(best, load);
+      progress(++done);
+    };
+    if (typeof Worker !== 'undefined') {
+      const module = await wasmModule();
+      let worker, timer;
+      try {
+        worker = new Worker(new URL('./calibration.js', import.meta.url), { type: 'module' });
+        await new Promise((resolve, reject) => {
+          worker.onmessage = ({ data }) => {
+            if (data.failed) { reject(); return; }
+            record(data.load);
+            if (done === trials) resolve();
+          };
+          worker.onerror = e => { e.preventDefault(); reject(e); };
+          worker.onmessageerror = reject;
+          timer = setTimeout(reject, 15000);
+          worker.postMessage({ module, req, quality, trials });
+        });
+      } catch {
+        // A restrictive worker policy or lack of module cloning must not block Start.
+      } finally {
+        clearTimeout(timer);
+        worker?.terminate();
+      }
+    }
+    while (done < trials) record(await measureSession(await mainExports(), req, quality, true));
+    return best * LiveEngine.slow;
   }
 
   /**
@@ -102,12 +149,21 @@ export class LiveEngine extends EventTarget {
     else if (m.type === 'frame') {
       if (this.header && m.frame.length === this.header.frame_floats) { this.frame = m.frame; this.dispatchEvent(new Event('frame')); }
     } else if (m.type === 'stats') {
-      this.stats.load = m.load;
+      Object.assign(this.stats, {
+        load: m.load, maxMs: m.maxMs, overBudget: m.overBudget, histogram: m.histogram,
+        coarseClock: m.coarseClock, blocks: m.histogram.reduce((a, b) => a + b, 0),
+      });
+      // Legacy API counts overloaded reporting windows, not individual blocks.
       if (m.load > 1) this.stats.dropped++;
       this.dispatchEvent(new Event('stats'));
     } else if (m.type === 'header' || m.type === 'error') {
       const p = this._pending.get(m.id); this._pending.delete(m.id);
-      if (p) m.type === 'header' ? p.resolve(JSON.parse(new TextDecoder().decode(m.header))) : p.reject(new Error(m.message));
+      if (!p) return;
+      if (m.type === 'error') p.reject(new Error(m.message));
+      else {
+        this.stats = { load: 0, quality: '', dropped: 0, buildMs: m.buildMs };
+        p.resolve(JSON.parse(new TextDecoder().decode(m.header)));
+      }
     }
   }
 
@@ -126,7 +182,7 @@ export class LiveEngine extends EventTarget {
     });
     this.engine = name; this.overrides = overrides;
     this.header = header; this.frame = null;
-    this.stats.quality = header.quality; this.stats.dropped = 0;
+    this.stats.quality = header.quality;
     this.dispatchEvent(new Event('rebuild'));
     return header;
   }

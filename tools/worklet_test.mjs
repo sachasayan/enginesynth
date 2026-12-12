@@ -82,3 +82,31 @@ for (const quality of [0, 1]) {
     assert.ok(f[3] > 0.35, 'throttle must actually open');
   });
 }
+
+test('callback timing includes telemetry and resets on swaps', () => {
+  const { p, block, swap } = session('single');
+  let ms = 0;
+  p.now = () => ms;
+  const post = p.port.postMessage;
+  p.port.postMessage = msg => {
+    // Capture the structured-clone snapshot instead of the worklet's live counters.
+    post(structuredClone(msg));
+    if (msg.type === 'frame') ms += 4;
+  };
+  p.resetStats();
+  for (let i = 0; i < 375; i++) block();
+  const stats = p.messages.find(m => m.type === 'stats');
+  const frames = p.messages.filter(m => m.type === 'frame').length;
+  assert.ok(frames > 0 && frames < 375);
+  assert.equal(stats.maxMs, 4);
+  assert.equal(stats.overBudget, frames);
+  assert.equal(stats.load, 4 * frames / 1000);
+  assert.equal(stats.histogram.reduce((a, b) => a + b), 375);
+  assert.equal(stats.histogram[0], 375 - frames);
+  block();
+  swap('i4');
+  assert.equal(p.frames, 0);
+  assert.equal(p.busy, 0);
+  assert.equal(p.histogram.some(Boolean), false);
+  assert.equal(p.messages.at(-1).buildMs, 0);
+});

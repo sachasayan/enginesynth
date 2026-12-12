@@ -63,9 +63,17 @@ export class LiveSpectro {
     this.canvas = canvas; this.src = source; this.lut = lut; this.cfg = cfg;
     this.ctx = canvas.getContext('2d');
     this.W = 0;
+    // Read dimensions only on a size change, before repainting the history.
+    // A clientWidth read after dashboard writes forces a layout every frame.
+    this.sizeDirty = true;
+    this.observer = new ResizeObserver(() => { this.sizeDirty = true; });
+    this.observer.observe(canvas);
   }
   resize() {
     const c = this.canvas, dpr = Math.min(3, window.devicePixelRatio || 1);
+    if (!this.sizeDirty && dpr === this.dpr) return;
+    this.sizeDirty = false;
+    this.dpr = dpr;
     const W = Math.max(600, Math.round((c.clientWidth || 300) * dpr)), H = Math.max(160, Math.round((c.clientHeight || 76) * dpr));
     if (W === this.W && H === this.H) return;
     c.width = W; c.height = H;

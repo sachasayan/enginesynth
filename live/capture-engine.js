@@ -82,7 +82,7 @@ Spectrum.prototype.column = SpectroSource.prototype.column;
 
 export class CaptureEngine extends EventTarget {
   static presets = () => LiveEngine.presets();
-  static measure = (e, o, q) => LiveEngine.measure(e, o, q);
+  static measure = (...args) => LiveEngine.measure(...args);
   static preview = (e, o) => LiveEngine.preview(e, o);
   static slow = 1;
 
