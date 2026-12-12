@@ -16,7 +16,7 @@ This is an overview. [docs/physics.md](docs/physics.md) gives the equations and 
 
 - **One ideal gas** with γ = 4/3 and R = 287 J/(kg K). The value of γ sits between cold air and burned gas, and it turns every isentropic exponent into a whole number or a power of two, so the gas relations need no `pow` calls.
 - **Pipes on a grid.** Each intake and exhaust pipe can be solved as quasi-one-dimensional compressible flow with varying cross-section: a finite-volume scheme with second-order MUSCL-Hancock reconstruction, HLLC fluxes, Darcy wall friction and wall heat transfer from the Reynolds analogy. Three relaxation modes approximate the viscous and thermal boundary loss at the pipe wall. Waves travel at area changes and open ends, steepen and interfere because the equations make them do so.
-- **Pipes along characteristics** (the `+W` quality levels). A uniform pipe of gas at one entropy carries two Riemann variables unchanged along its characteristics, so it can be solved as two delay lines with no cells. Each sample's delay follows from its own wave speed, so waves still steepen; where samples would overtake, their arrival times are merged into a shock. Viscous and thermal boundary-layer loss is Kirchhoff's wide-tube law. These pipes are faster and sharper than the grid, but carry one entropy per pipe, so exhaust primaries (which carry hot slugs from the valve) stay on the grid.
+- **Pipes along characteristics** (the `+W` quality levels). A uniform pipe of gas at one entropy carries two Riemann variables unchanged along its characteristics, so it can be solved as two delay lines with no cells. Each sample's delay follows from its own wave speed, so waves still steepen; where samples would overtake, their arrival times are merged into a shock. Viscous and thermal boundary-layer loss is Kirchhoff's wide-tube law. These pipes are faster and sharper than the grid, but carry one entropy per pipe, so the exhaust stays on the conservative grid through the collectors, merge branches and tip. This lets cool air enter the tailpipe while hot gas is still moving through the header.
 - **Open ends** radiate through Flanagan's resistance-and-inductance radiation load. Each opening to the air is a monopole source: the pressure at the microphone is ρ₀ · dQ/dt / (4πr), where Q is the volume flow out of the opening and r is 1 m.
 
 ### Cylinders
@@ -116,7 +116,7 @@ Quality levels set the internal sample rate and the pipe solver:
 |---|---|---|
 | `final` | 192 kHz | grid, 8 mm exhaust and 5 mm intake cells |
 | `live96`, `live48` | 96 or 48 kHz | grid, cells sized to each pipe's wave speed |
-| `live96+W`, `live48+W` | 96 or 48 kHz | characteristics wherever possible, grid for exhaust primaries, two-stroke runners and individual throttles |
+| `live96+W`, `live48+W` | 96 or 48 kHz | characteristics for snorkel, charge pipes and eligible runners, grid throughout the exhaust |
 
 The browser uses `live48+W` (light) and `live96+W` (heavy), each with two arithmetic shortcuts (`+m`, `+r`) whose differences from the plain levels are at the level of rounding.
 

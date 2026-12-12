@@ -229,3 +229,97 @@ fn clutch_accounts_for_energy_in_both_directions() {
         assert!((s.omega - d.v * d.gears[d.gear] * d.final_drive / d.wheel_r).abs() < 1e-7);
     }
 }
+
+#[test]
+fn outlet_accounts_for_mass_when_the_tail_draws_air_back_in() {
+    // After fuel cut, reverse pulses admit cold air at one end and hot
+    // gas at the other. Every gram must either leave or remain in storage.
+    let mut s = dyno("i4", LIGHT, 6300.);
+    let outlet = s.pipes.iter().position(|p| p.kind == "outlet").unwrap();
+    let mut stored = 0.;
+    let mut admitted = 0.;
+    let mut reversed = 0.;
+    for i in 0..40800 {
+        s.throttle_cmd = 0.95 * ((21120. - i as f64) / 1920.).clamp(0., 1.);
+        if i == 31200 {
+            s.pipes[outlet].refresh_cells();
+            stored = s.pipes[outlet].mass();
+        }
+        s.advance();
+        if i >= 31200 {
+            let p = &s.pipes[outlet];
+            admitted -= s.dt * (p.out_l.mdot + p.out_r.mdot);
+            reversed += s.dt * (-p.out_r.mdot).max(0.);
+        }
+    }
+    s.pipes[outlet].refresh_cells();
+    let residual = s.pipes[outlet].mass() - stored - admitted;
+    assert!(reversed > 1e-5);
+    assert!(residual.abs() < 1e-10, "unaccounted mass {residual} kg");
+}
+
+#[test]
+fn no_sustained_exhaust_surge_on_inline_four_lift() {
+    for q in [LIGHT, "live96+W+m+r"] {
+        let mut s = dyno("i4", q, 6300.);
+        let mut open = 0.;
+        let mut lift = 0.;
+        for i in 0..(0.85 / s.dt).round() as usize {
+            let t = i as f64 * s.dt;
+            s.throttle_cmd = 0.95 * ((0.44 - t) / 0.04).clamp(0., 1.);
+            let x = s.advance();
+            let power = x[0] * x[0] + x[1] * x[1];
+            if (0.2..0.4).contains(&t) {
+                open += power;
+            }
+            if t >= 0.65 {
+                lift += power;
+            }
+        }
+        let rise = 10. * (lift / open).log10();
+        assert!(
+            open > 0. && lift > 0. && rise < 3.,
+            "{q} exhaust change {rise} dB"
+        );
+    }
+}
+
+#[test]
+fn merged_exhaust_conserves_mass_upstream_of_the_outlet() {
+    let mut s = dyno("buick_231_oddfire", LIGHT, 3300.);
+    let branches: Vec<_> = s
+        .pipes
+        .iter()
+        .enumerate()
+        .filter_map(|(i, p)| (p.kind == "secondary").then_some(i))
+        .collect();
+    assert_eq!(branches.len(), 2);
+    for _ in 0..12000 {
+        s.advance();
+    }
+    s.throttle_cmd = 0.;
+    let mut expected: Vec<_> = branches
+        .iter()
+        .map(|&j| {
+            s.pipes[j].refresh_cells();
+            s.pipes[j].mass()
+        })
+        .collect();
+    for _ in 0..12000 {
+        s.advance();
+        for (m, &j) in expected.iter_mut().zip(&branches) {
+            let p = &s.pipes[j];
+            *m -= s.dt * (p.out_l.mdot + p.out_r.mdot);
+        }
+    }
+    for (m, j) in expected.into_iter().zip(branches) {
+        let p = &mut s.pipes[j];
+        p.refresh_cells();
+        assert!(
+            (m - p.mass()).abs() < 1e-10,
+            "{} lost {} kg",
+            p.name,
+            m - p.mass()
+        );
+    }
+}

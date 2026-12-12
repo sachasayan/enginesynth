@@ -42,7 +42,7 @@ with E = p/(γ − 1) + ρu²/2.
 - **Area changes.** A face's area is the smaller of the two cells' areas, and the cell gains the source term p (A_right − A_left) in momentum.
 - **Friction.** Each step, after the conservative update, the velocity is relaxed implicitly by the Darcy friction law du/dt = −(f / 2D) u|u|: u_new = u / (1 + dt (f/2D) |u|). The kinetic energy removed stays in the gas as heat.
 - **Wall heat.** A heat-transfer coefficient from the Reynolds analogy, h = (f/8) ρ |u| c_p + 8 W/(m² K), drives the gas towards the wall temperature over the wetted perimeter (4/D per unit volume): T_new = T_wall + (T − T_wall) · e^(−x), with x = h (4/D) dt / (ρ c_v) and e^(−x) taken to second order.
-- **Cell size.** At `final` quality the cells are 8 mm (exhaust) and 5 mm (intake) at 192 kHz; `draft` uses 16 and 10 mm at 96 kHz. The `live` levels size each pipe's cells to its own peak wave speed, so every pipe runs near a CFL number of 0.88 at the chosen rate. Each sample at the internal rate is normally one step; more steps are taken only if a pipe's CFL limit requires it.
+- **Cell size.** At `final` quality the cells are 8 mm (exhaust) and 5 mm (intake) at 192 kHz; `draft` uses 16 and 10 mm at 96 kHz. The `live` levels normally size the cells from each pipe’s peak wave speed and a target CFL number of 0.88. Light budgets about ten cells per 1 kHz wavelength in ambient air for its long outlets (nominal spacing 35.5 mm). Heavy uses 11.8 mm there. The actual spacing divides the pipe length evenly. Each sample at the internal rate is normally one step; more steps are taken only if a pipe's CFL limit requires it.
 
 ### Pipe ends
 
@@ -57,7 +57,7 @@ with E = p/(γ − 1) + ρu²/2.
 
 ## 3. Pipes along characteristics (`wave.rs`)
 
-The `+W` quality levels replace most pipes with a cheaper and sharper solver. In a uniform pipe of gas at one entropy the two Riemann variables
+The `+W` quality levels use characteristics for the snorkel, charge pipes and eligible intake runners. In a uniform pipe of gas at one entropy the two Riemann variables
 
     λ = A + kU   (travels right at u + a)
     β = A − kU   (travels left at a − u)
@@ -74,9 +74,17 @@ Losses and filtering in a characteristic pipe:
   for each pipe's radius r and gas temperature (ν from Sutherland's law for air at atmospheric pressure, Pr = 0.71). In the time domain this is exp(−a sqrt(s)) per crossing, with a = len · (1 + (γ − 1)/sqrt(Pr)) · sqrt(ν) / (r c). The sqrt(s) is approximated by seven first-order high-pass sections with poles at 20 Hz × 4^k; magnitude and phase are within 10% and 10 degrees of the exact form from 100 Hz to 20 kHz. The per-metre form was derived for this project from the wavenumber quoted in [arXiv 1812.11063](https://arxiv.org/pdf/1812.11063); see also [Weston 1953](https://www.ece.uvic.ca/~bctill/papers/numacoust/Weston_1953.pdf) for the wide-tube regime. Bulk (classical) absorption is under 2% of this at 10 kHz over these lengths and is left out.
   On the grid, gas exchanges momentum with three passive wall velocities in each cell. Logarithmic quadrature at 40, 400 and 4000 Hz approximates the same square-root response. The finite band correction is 1/0.91. The gas and wall velocities exchange equal impulses. Dissipated kinetic energy remains in the gas as heat. Grid weights use the starting temperature and density, while the characteristic path tracks the mean temperature. Only the active solver applies wall loss. Packing and steady wall friction are separate effects. This targets the decay of resolved low modes. Numerical diffusion still affects the high end.
 - **Treble loss, fitted, not physical** (`TREBLE_HZ = 5000`). At high load, exhaust pulses steepen into true shocks in the model, and the open end radiates each one as a click. The grid solver does not produce them only because it damps waves shorter than about eight cells, which is a numerical effect. To match it, each crossing also passes a second-order Butterworth low-pass with cutoff 5 kHz × (1 m / length)^(1/4), read ahead by its own low-frequency delay so pipe lengths and tuning are unchanged. 5 kHz was fitted to the grid's spectra above 4 kHz. This term copies a numerical artifact and is labelled as fitted in the app.
-- **Mufflers.** The characteristic solver retains the exit restriction on the tailpipe dynamic head (`MUFFLER_ZETA = 7`, adjustable with `muffler_zeta`). Both solvers now model absorption in the chamber. See below.
+- **Mufflers.** The grid resolves changes of cross-section, friction and absorption in the chamber. The older characteristic outlet approximates the restriction with a fitted loss on the tailpipe dynamic head (`MUFFLER_ZETA = 7`, adjustable with `muffler_zeta`). That surrogate applies only to the diagnostic characteristic outlet. Adding it again to the resolved grid would count the restriction twice.
 
-What this solver gives up: entropy is one value per pipe (it cannot carry hot slugs from an exhaust valve), so exhaust primaries always stay on the grid; mass is not exactly conserved inside a pipe during transients; and characteristic intake runners make engines with one throttle per cylinder unstable at idle, so those engines keep grid runners.
+### Flow reversal on overrun
+
+With the throttle closed and the crank still turning, a cylinder can pull gas back from the exhaust. A negative pressure pulse at the open tip can draw in cooler ambient air while hot gas enters the other end. A single entropy value for the whole pipe cannot track these two fronts. The legacy travel-time model can report a sustained imbalance between its boundary fluxes and the gas represented in the pipe. It can also change the effective acoustic length too quickly and exaggerate the sound on lift.
+
+The default exhaust path keeps primary pipes, secondary branches up to any merge or turbine, and the full outlet on the finite-volume grid. With outward-positive mass fluxes at both ends, the storage change is −Δt (ṁ_left + ṁ_right). Internal face fluxes cancel, including at area changes. Local mass, momentum and energy give each cell its own temperature and sound speed. The same radiation load and microphone still operate on the tip flow. There is no throttle-triggered gain or solver switch.
+
+For native diagnostic comparisons only, `ENGSIM_WAVE_KINDS=snorkel,secondary,outlet` restores the older routing in a `+W` run. `ENGSIM_WAVE_KINDS=snorkel,secondary` isolates the outlet change. Unset this variable for normal use and regression tests.
+
+The remaining characteristic pipes still approximate mass storage. Engines with individual throttles also keep grid runners for idle stability.
 
 ### Muffler packing (`acoustics.rs`, `pipe.rs`, `wave.rs`)
 

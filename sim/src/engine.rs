@@ -816,7 +816,7 @@ pub struct Quality {
     pub matched_cfl: f64,
     /// reconstruction order in the pipes: 0 second-order, 1 third-order
     pub recon: u8,
-    /// solve valveless pipes (snorkel, secondaries, outlets) along characteristics
+    /// Solve the snorkel and charge pipes along characteristics.
     pub wave: bool,
     /// also solve intake runners that way, each ending in a small port volume at its valve
     pub wave_runners: bool,
@@ -837,6 +837,10 @@ impl Quality {
             // highest wave speeds measured across the presets at full load (m/s)
             "primary" => 1250.0,
             "secondary" => 950.0,
+            // Budget the long exhaust on Light for about ten cells per
+            // 1 kHz wavelength in cold air. Keep the finer CFL mesh at
+            // higher rates, and leave the grid-only controls unchanged.
+            "outlet" if self.wave && self.rate == 48_000.0 => 1500.0,
             "outlet" => 1000.0,
             "runner" => 680.0,
             _ => 420.0,
@@ -1317,7 +1321,13 @@ impl System {
             cyls.push(cy);
         }
 
-        let kinds = std::env::var("ENGSIM_WAVE_KINDS").unwrap_or_else(|_| "snorkel,secondary,outlet".into());
+        // Exhaust outlets can draw cold air back through the tip while
+        // receiving hot gas from the collector. A single entropy per pipe
+        // cannot represent both streams or account for the mass stored
+        // between them. Keep the conservative cells through the muffler
+        // and tip, including any secondary branches feeding the merge.
+        // The old characteristic exhaust is a diagnostic opt-in.
+        let kinds = std::env::var("ENGSIM_WAVE_KINDS").unwrap_or_else(|_| "snorkel".into());
         for p in pipes.iter_mut() {
             p.recon = q.recon;
             if p.kind == "outlet" {
