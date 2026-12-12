@@ -139,7 +139,11 @@ Added terms that are not resolved by the 1D model:
 - **Structure noise**, a stand-in: the summed rate of cylinder pressure rise drives three band-pass "block modes" at 650, 1450 and 2900 Hz (Q 5, 6, 7). The frequencies and gains are invented and mixed low.
 - **Turbo whistle**, a stand-in (section 8).
 
-The simulation rate (48 to 192 kHz) is brought to 48 kHz by a windowed-sinc decimator (Blackman window, 48k + 1 taps for a ratio k, cutoff 0.45/k). The live mix puts the intake and block channels in the centre, rides the level (halving the dynamic range in dB against a slowly adapting reference) and soft-clips with tanh. The offline renderer writes the stems as 32-bit float pascals and a mixed WAV with an optional level compressor.
+The simulation rate (48 to 192 kHz) is brought to 48 kHz by a windowed-sinc decimator (Blackman window, 48k + 1 taps for a ratio k, cutoff 0.45/k). The live mix puts the intake and block channels in the centre before filtering, rides the level (halving the dynamic range in dB against a slowly adapting reference) and soft-clips with tanh. Mixing before the linear decimator needs only two filters. Both playback paths use a stereo-linked power detector with a 10 ms attack and a 250 ms release.
+
+The offline renderer primes the filters and detector from up to 250 ms of the scene's warmup. It writes the stems as 32-bit float pascals. For the listening mix it applies optional level compression, soft clipping and an 8 ms smoothstep taper at each boundary, shortened for very short clips. One gain adjustment for both channels caps the sample peak at 0.84 and the estimated reconstruction peak at 0.87. The estimate checks the three quarter-sample positions with a 32-tap Blackman-windowed sinc. Other reconstruction filters can give slightly different peaks.
+
+For individual throttles, a step in the commanded opening can create an impulse in the intake sound through the flow derivative. Live commands pass through two cascaded first-order filters with 1.5 ms time constants. Drive eases the throttle down and back up over the first and last 8 ms of a shift, retaining the ignition or fuel cut. A live engine change lets the outgoing engine play through a 5 ms fade before the new session starts its own fade-in.
 
 ## 7. Crank, controls and drive (`engine.rs`)
 

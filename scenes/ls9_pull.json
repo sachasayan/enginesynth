@@ -1,0 +1,10 @@
+{
+  "engine": "gm_ls9", "mode": "drive", "quality": "final", "duration": 8,
+  "start_rpm": 2100, "tele_mode": "strobe", "mix_intake": 0.8, "mix_block": 1.5,
+  "drive": {
+    "mass": 1599, "wheel_r": 0.3378, "final_drive": 3.42,
+    "gears": [2.29, 1.61, 1.21, 1, 0.81, 0.67],
+    "shift_rpm": 6250, "shift_time": 0.21, "start_gear": 0
+  },
+  "throttle": [[0, 0.12], [0.55, 0.12], [0.85, 0.92], [5.8, 0.92], [6, 0], [8, 0]]
+}

@@ -68,7 +68,9 @@ sim/                 the simulator, in Rust (one crate: library, CLI, WebAssembl
   src/spec.rs        the engine-definition format and its derived defaults
   src/live.rs        the real-time session used by the browser, and its WebAssembly C ABI
   src/lib.rs         the crate root and the quality levels
-  src/audio.rs       decimation to 48 kHz, WAV output
+  src/audio.rs       decimation to 48 kHz, stereo level detector, WAV output
+  src/render.rs      scene playback, mixing, peak control and recording
+  src/telemetry.rs   frame description and strobe timing shared by CLI and live sessions
   src/prof.rs        optional section timers (cargo build --features prof)
   src/main.rs        the engsim CLI; *check.rs hold the CLI's test rigs
   build.rs           embeds engines/defs into the binary
@@ -123,8 +125,14 @@ A scene file sets the engine, the throttle over time, the mode (`free`, `dyno` o
 
 ```sh
 sim/target.nosync/release/engsim render scenes/v8_cross_revs.json out.nosync/v8_cross_revs   # stems, mix.wav, telemetry
-python3 tools/analyze.py out.nosync/v8_cross_revs 6.0 8                                    # levels, spectrum, spectrogram
+python3 tools/analyze.py out.nosync/v8_cross_revs 6.0                                      # levels, spectrum, spectrogram
 ```
+
+For a shorter listening set, try `ls9_pull`, `quattro_pull` and `twostroke_blips` in `scenes/`. All three use the 192 kHz solver. Renders write 48 kHz audio. Use `mix.wav` for listening and the float stems for pressure measurements. Only the listening mix receives an 8 ms taper at each end and a stereo gain trim for reconstruction headroom.
+
+The analyzer uses the chamber count and crank cycle from `telemetry.json`. The optional cylinder count is a fallback for old renders. Add `--peaks` to check reconstruction peaks in the finished WAV with a separate 4× resampler (requires SciPy). Scene errors such as unknown quality names, invalid drive settings and unknown engine override keys now return exit code 2. Custom simulation rates must be whole multiples of 48 kHz for rendering.
+
+After building the CLI, run `python3 tools/audio_test.py` from the repository root for short renders that check warmup, output length, shift transients, strobe timing and bad inputs. Run `cargo test --locked` in `sim/` for the delay-line and peak-meter tests.
 
 ### The web app
 
@@ -141,7 +149,10 @@ A built copy of `live/engsim.wasm` is committed, so the page runs without a Rust
 Tests:
 
 ```sh
+node --test tools/worklet_test.mjs       # worklet, throttle steps, engine changes, mono and odd block sizes
 node tools/live_test.mjs                 # the real-time session, run the way the audio thread runs it
+node tools/live_load.mjs                 # both live qualities for every engine
+node tools/perf_bench.mjs --memory i4 v8_cross w16   # Wasm linear memory with one and two sessions
 python3 tools/live_browser_test.py       # headless Chromium: real AudioContext, worklet and WebAssembly
 python3 tools/app_all_engines.py         # every engine loads and runs in the app
 ```
