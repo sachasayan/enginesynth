@@ -311,10 +311,12 @@ impl Pipe {
 
     /// Switch this pipe to the characteristic (delay-line) solver.
     pub fn make_wave(&mut self) {
-        let mut wp = Box::new(match self.muffler_zeta {
-            Some(z) => crate::wave::WavePipe::new_with(&self.secs, self.t_init, self.t_wall, z),
-            None => crate::wave::WavePipe::new(&self.secs, self.t_init, self.t_wall),
-        });
+        self.make_wave_at_rate(f64::INFINITY);
+    }
+
+    pub(crate) fn make_wave_at_rate(&mut self, rate: f64) {
+        let zeta = self.muffler_zeta.unwrap_or(crate::wave::MUFFLER_ZETA);
+        let mut wp = Box::new(crate::wave::WavePipe::at_rate(&self.secs, self.t_init, self.t_wall, zeta, rate));
         if std::env::var("ENGSIM_WAVE_TRACE").map(|v| v == self.name).unwrap_or(false) {
             let path = std::env::var("ENGSIM_WAVE_TRACE_FILE").unwrap_or_else(|_| "wave_trace.bin".into());
             wp.trace = Some(std::io::BufWriter::new(std::fs::File::create(path).unwrap()));

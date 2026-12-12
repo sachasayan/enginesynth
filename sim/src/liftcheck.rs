@@ -2,6 +2,8 @@
 //! Everything here is a numeric check; nobody has listened.
 
 use super::*;
+use engsim::audio;
+use std::path::Path;
 
 /// One ignition in an exhaust collector.
 pub struct Pop {

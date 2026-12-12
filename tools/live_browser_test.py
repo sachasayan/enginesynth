@@ -7,7 +7,7 @@ PORT = 47633
 s = socket.socket()
 if s.connect_ex(('127.0.0.1', PORT)) == 0: sys.exit(f'port {PORT} is in use')
 s.close()
-srv = subprocess.Popen([sys.executable, '-m', 'http.server', str(PORT), '--bind', '127.0.0.1'], cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+srv = subprocess.Popen([sys.executable, 'tools/serve.py', str(PORT)], cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 try:
     time.sleep(0.8)
     exe = sorted(glob.glob(os.path.expanduser("~/Library/Caches/ms-playwright/chromium-*/chrome-mac*/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing")))
@@ -17,7 +17,11 @@ try:
         logs = []
         page.on('console', lambda m: logs.append(f'{m.type}: {m.text}'))
         page.on('pageerror', lambda e: logs.append(f'pageerror: {e}'))
-        page.goto(f'http://127.0.0.1:{PORT}/live/worklet.js')
+        page.on('response', lambda r: logs.append(f'{r.status} {r.url}') if r.status >= 400 else None)
+        # Give the worklet a same-origin page without booting the full 3D app.
+        page.route('**/audio-test.html', lambda route: route.fulfill(
+            content_type='text/html', body='<!doctype html><link rel="icon" href="data:,">'))
+        page.goto(f'http://127.0.0.1:{PORT}/audio-test.html')
         res = page.evaluate("""async (engines) => {
           const { LiveEngine } = await import('/live/engine.js');
           const ctx = new AudioContext({ sampleRate: 48000 });
@@ -54,5 +58,10 @@ try:
         print(f"  {r['name']:9s} {r['quality']:9s} load {r['load']:.2f} dropped {r['dropped']} frames/s {r['fps']:.0f} | idle {r['idle']['rpm']:.0f} rpm rms {r['idle']['rms']:.3f} | rev {r['rev']['rpm']:.0f} rpm rms {r['rev']['rms']:.3f} | frame {r['floats']}={r['expect']}")
     print('  drive after 4 s full throttle:', {k: round(v) for k, v in res['drive'].items()}, '| after muffler-off rebuild:', res['afterOverride'])
     print('console:', logs if logs else 'clean')
+    for r in res['runs']:
+        assert r['floats'] == r['expect'] and r['fps'] > 0, r
+        assert r['rev']['rpm'] > r['idle']['rpm'] and r['rev']['rms'] > 0, r
+    assert res['drive']['kmh'] > 0 and res['afterOverride']['rpm'] > 0, res
+    assert not any(m.startswith(('pageerror:', 'error:')) for m in logs), logs
 finally:
     srv.terminate()

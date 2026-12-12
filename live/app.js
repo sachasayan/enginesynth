@@ -855,9 +855,11 @@ function labelWorkshop() {
   $('oUnequal').textContent = `${+$('wsUnequal').value > 0 ? '+' : ''}${$('wsUnequal').value}%`;
   $('oExhaust').textContent = `${$('wsExhaust').value}%`;
   const ov = +$('wsCam').value;
+  const preset = S.presets.find(p => p.name === S.name);
+  const overlap = cam => Math.round(cam.ivo + cam.evc + 2 * ov) + '°';
   $('oCam').textContent = base.layout === 'rotary'
     ? `${Math.round(base.port_ex[1] - base.port_in[0] + 6 * ov)}°`     // shaft degrees with both ports open to one chamber
-    : `${Math.round(base.ivo + base.evc + 2 * ov)}°`;
+    : [preset?.cam_seat || base, preset?.cam_high_seat].filter(Boolean).map(overlap).join(' / ');
 }
 function workshopOverrides() {
   const base = baseSpec();
@@ -877,7 +879,15 @@ function workshopOverrides() {
     // three shaft degrees per step: the exhaust port closes later, the intake port opens earlier
     o.port_ex = [base.port_ex[0], base.port_ex[1] + 3 * ov];
     o.port_in = [base.port_in[0] - 3 * ov, base.port_in[1]];
-  } else if (ov !== 0) { o.ivo = base.ivo + ov; o.evc = base.evc + ov; }
+  } else if (ov !== 0) {
+    // Explicit cam cards take precedence over the top-level fallback angles.
+    // Edit both lobes on switching engines and preserve lift and the other events.
+    const preset = S.presets.find(p => p.name === S.name);
+    const adjust = cam => ({ ...cam, at_lift: 0, ivo: cam.ivo + ov, evc: cam.evc + ov });
+    if (preset?.cam_seat) o.cam = adjust(preset.cam_seat);
+    else { o.ivo = base.ivo + ov; o.evc = base.evc + ov; }
+    if (preset?.cam_high_seat) o.cam_high = adjust(preset.cam_high_seat);
+  }
   if (base.muffler_len > 0 && !$('wsMuffler').checked) o.muffler_len = 0;
   return o;
 }

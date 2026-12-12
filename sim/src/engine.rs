@@ -1269,6 +1269,7 @@ impl System {
             cyls.push(cy);
         }
 
+        let kinds = std::env::var("ENGSIM_WAVE_KINDS").unwrap_or_else(|_| "snorkel,secondary,outlet".into());
         for p in pipes.iter_mut() {
             p.recon = q.recon;
             if p.kind == "outlet" {
@@ -1277,9 +1278,8 @@ impl System {
             p.f32 = q.f32;
             p.rad_l.fast = q.rad_fast;
             p.rad_r.fast = q.rad_fast;
-            let kinds = std::env::var("ENGSIM_WAVE_KINDS").unwrap_or_else(|_| "snorkel,secondary,outlet".into());
             if (q.wave && (p.kind == "charge" || kinds.split(',').any(|k| k == p.kind))) || (q.wave_runners && !spec.itb && p.kind == "runner") {
-                p.make_wave();
+                p.make_wave_at_rate(q.rate);
             }
         }
         let mut af = if chambered { Vec::new() } else { vec![AfGroup { t_wall: 800.0, ..Default::default() }; collectors.len()] };
@@ -2158,7 +2158,17 @@ impl System {
         // on a boosted engine the trim is spark retard (TC_RETARD_MAX), and the throttle stays as asked
         let boosted = self.spec.boost.is_some();
         self.tc_retard = if boosted && tc < 1.0 { (1.0 - tc) * TC_RETARD_MAX } else { 0.0 };
-        let cmd = if shifting { 0.0 } else if boosted { self.throttle_cmd } else { self.throttle_cmd * tc };
+        let mut cmd = if boosted { self.throttle_cmd } else { self.throttle_cmd * tc };
+        // Fuel cut acts immediately, but a throttle plate cannot snap shut or
+        // reopen in a single sample. Such a step becomes an impulse at dQ/dt
+        // microphones (especially individual throttle bodies).
+        if let Mode::Drive(d) = &self.mode {
+            if shifting {
+                let edge = 0.008_f64.min(0.5 * d.shift_time);
+                let u = (d.shifting.min(d.shift_time - d.shifting) / edge).clamp(0.0, 1.0);
+                cmd *= 1.0 - u * u * (3.0 - 2.0 * u);
+            }
+        }
         // Idle: a slow air loop sets the mean, and a fast combustion-phasing reserve
         // (the stand-in for an ECU's spark control) holds the speed between firings.
         // anticipate falling revs so the catch starts before idle is reached
@@ -2312,18 +2322,40 @@ impl System {
         self.stats = Stats::default();
     }
 
-    /// Fill a telemetry frame. Layout is described by `telemetry_layout`.
+    fn globals(&self) -> [f32; 8] {
+        let (gear, speed) = match &self.mode {
+            Mode::Drive(d) => (d.gear as f32 + 1.0, d.v as f32),
+            _ => (0.0, 0.0),
+        };
+        [self.t as f32, (self.theta % (3.0 * FOUR_PI * 1.0e4)) as f32, self.rpm() as f32, self.throttle_eff as f32, self.torque as f32, gear, speed, if self.limiter || self.fuel_cut { 1.0 } else { 0.0 }]
+    }
+
+    /// Refresh the readouts at display time, keeping the phase-sampled geometry
+    /// and pressure history intact. Boost fields are last in the frame.
+    pub(crate) fn refresh_readouts(&self, samples: &[usize], out: &mut Vec<f32>) {
+        let theta = out[1];
+        out[..8].copy_from_slice(&self.globals());
+        out[1] = theta;
+        let (off, n) = self.afterfire_layout(samples);
+        self.write_glow(&mut out[off..off + n]);
+        out.truncate(self.boost_layout(samples).0);
+        self.snapshot_boost(out);
+    }
+
+    fn write_glow(&self, values: &mut [f32]) {
+        for (g, value) in values.iter_mut().enumerate() {
+            *value = self.af.get(g).map_or(0.0, |a| a.glow) as f32;
+        }
+    }
+
+    /// Append a telemetry frame. Layout is described by `telemetry::header`.
     pub fn snapshot(&mut self, samples: &[usize], out: &mut Vec<f32>) {
         let qt = prof::now();
         prof::count(cnt::SNAPSHOTS, 1);
         for p in self.pipes.iter_mut() {
             p.refresh_cells();
         }
-        let (gear, speed) = match &self.mode {
-            Mode::Drive(d) => (d.gear as f32 + 1.0, d.v as f32),
-            _ => (0.0, 0.0),
-        };
-        out.extend_from_slice(&[self.t as f32, (self.theta % (3.0 * FOUR_PI * 1.0e4)) as f32, self.rpm() as f32, self.throttle_eff as f32, self.torque as f32, gear, speed, if self.limiter || self.fuel_cut { 1.0 } else { 0.0 }]);
+        out.extend_from_slice(&self.globals());
         for cy in &self.cyls {
             out.extend_from_slice(&[cy.p() as f32, cy.t() as f32, cy.lift_in as f32, cy.lift_ex as f32, cy.hrr as f32, cy.c as f32]);
         }
@@ -2346,10 +2378,15 @@ impl System {
             out.extend_from_slice(&[v.p() as f32, v.t() as f32]);
         }
         // afterfire glow per exhaust group, 0..1 (always 0 for engines without collectors)
-        for g in 0..self.collectors.len() {
-            out.push(self.af.get(g).map_or(0.0, |a| a.glow) as f32);
-        }
+        let off = out.len();
+        out.resize(off + self.collectors.len(), 0.0);
+        self.write_glow(&mut out[off..]);
         self.snapshot_sound(out);
+        self.snapshot_boost(out);
+        prof::lap(cat::SNAPSHOT, qt);
+    }
+
+    fn snapshot_boost(&self, out: &mut Vec<f32>) {
         // superchargers, after everything else so no existing offset moves (none for other engines)
         for m in &self.machines {
             let pl = self.plenum.map_or(P_ATM, |i| self.vols[i].p());
@@ -2360,7 +2397,6 @@ impl System {
             let ti = t.bov.as_ref().map_or(t.d, |b| b.from);
             out.extend_from_slice(&[(pl - P_ATM) as f32, (self.vols[ti].p() - P_ATM) as f32, (self.vols[t.d].p() - P_ATM) as f32, t.shaft_rpm() as f32, t.pr_c as f32, t.surge_margin as f32, t.wg.as_ref().map_or(0.0, |w| w.x) as f32, t.bov.as_ref().map_or(0.0, |b| b.x) as f32, (t.p_turb * 1e-3) as f32, (t.p_comp * 1e-3) as f32]);
         }
-        prof::lap(cat::SNAPSHOT, qt);
     }
 
     /// Blow-off valve routing on every turbo, while running: "vent", "recirc" or "none".

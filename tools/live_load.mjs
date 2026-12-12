@@ -13,11 +13,20 @@ for (const p of presets) {
     const req = new TextEncoder().encode(JSON.stringify({ engine: p.name, overrides: {} }));
     const ptr = x.es_alloc(req.length); new Uint8Array(x.memory.buffer, ptr, req.length).set(req);
     const l = x.es_new(ptr, req.length, q, 0.7 * p.redline); x.es_free(ptr, req.length);
-    if (!l) { row.push('fail'); continue; }
+    if (!l) { row.push('fail'); process.exitCode = 1; continue; }
     x.es_set_throttle(l, 1);
     for (let i = 0; i < 40; i++) x.es_process(l, out, 128);
-    const t0 = performance.now(); let bad = 0;
-    for (let i = 0; i < 150; i++) { x.es_process(l, out, 128); const v = new Float32Array(x.memory.buffer, out, 256); if (!Number.isFinite(v[0])) bad++; }
+    const t0 = performance.now(); let bad = 0, peak = 0;
+    for (let i = 0; i < 150; i++) {
+      x.es_process(l, out, 128);
+      const v = new Float32Array(x.memory.buffer, out, 256);
+      for (let j = 0; j < v.length; j++) peak = Math.max(peak, Math.abs(v[j]));
+    }
+    const frame = new Float32Array(x.memory.buffer, x.es_frame_ptr(l), x.es_frame_len(l));
+    if (!(peak > 0 && peak <= 1) || !x.es_frame_seq(l) || !frame.every(Number.isFinite)) {
+      bad++;
+      process.exitCode = 1;
+    }
     row.push(((performance.now() - t0) / 400).toFixed(2) + (bad ? '!' : ''));
     x.es_drop(l);
   }

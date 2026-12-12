@@ -152,18 +152,37 @@ impl Lp2 {
     }
 }
 
+#[derive(Clone, Copy, Default)]
+struct Sample {
+    arr: f64,
+    val: f64,
+}
+
 struct Line {
-    val: Vec<f64>,
-    arr: Vec<f64>,
+    samples: Vec<Sample>,
     w: usize,
     r: usize,
     init: f64,
 }
 
 impl Line {
-    fn new(init: f64) -> Self {
-        Line { val: vec![init; CAP], arr: vec![0.0; CAP], w: 0, r: 0, init }
+    fn new(init: f64, capacity: usize) -> Self {
+        debug_assert!(capacity.is_power_of_two() && (16..=CAP).contains(&capacity));
+        Line { samples: vec![Sample::default(); capacity], w: 0, r: 0, init }
     }
+
+    // Only a shorter-than-nominal time step can exceed the travel-time
+    // estimate. Keep every unread sample at the same logical index.
+    #[cold]
+    fn grow(&mut self) {
+        let old = self.samples.len();
+        let mut next = vec![Sample::default(); 2 * old];
+        for k in self.r..self.w {
+            next[k & (2 * old - 1)] = self.samples[k & (old - 1)];
+        }
+        self.samples = next;
+    }
+
     /// Add a sample emitted now (time `now`) that would arrive at `arr`.
     /// If it would overtake earlier samples, their arrival times are pooled to the mean
     /// (pool-adjacent-violators). Everything in a pool arrives at once, so the reader jumps
@@ -171,17 +190,17 @@ impl Line {
     /// Samples due to arrive by `guard` are already being read and keep their arrival times.
     #[inline]
     fn push(&mut self, v: f64, arr: f64, now: f64, guard: f64) -> f64 {
-        let m = CAP - 1;
+        let m = self.samples.len() - 1;
         let mut mean = arr;
         let mut cnt = 1.0;
         let mut j = self.w; // pool covers [j, w]
         while j > self.r + 1 {
-            let pv = self.arr[(j - 1) & m];
+            let pv = self.samples[(j - 1) & m].arr;
             if pv <= mean || pv <= guard {
                 break;
             }
             let mut b = j - 1;
-            while b > self.r + 1 && self.arr[(b - 1) & m] == pv {
+            while b > self.r + 1 && self.samples[(b - 1) & m].arr == pv {
                 b -= 1;
             }
             let bc = (j - b) as f64;
@@ -190,38 +209,48 @@ impl Line {
             j = b;
         }
         if j < self.w {
-            let floor = self.arr[(j.max(1) - 1) & m].max(now);
+            let floor = self.samples[(j.max(1) - 1) & m].arr.max(now);
             let mean = if j > 0 { mean.max(floor) } else { mean };
             for k in j..self.w {
-                self.arr[k & m] = mean;
+                self.samples[k & m].arr = mean;
             }
-            self.arr[self.w & m] = mean;
+            self.samples[self.w & m].arr = mean;
         } else {
-            self.arr[self.w & m] = arr;
+            self.samples[self.w & m].arr = arr;
         }
-        self.val[self.w & m] = v;
+        self.samples[self.w & m].val = v;
         self.w += 1;
-        if self.w - self.r > CAP - 4 {
-            self.r = self.w - (CAP - 4);
+        if self.w - self.r > self.samples.len() - 4 {
+            if self.samples.len() < CAP {
+                self.grow();
+            } else {
+                self.r = self.w - (CAP - 4);
+            }
+        }
+        // Bound the counters on wasm32. Every ring size divides CAP, so
+        // subtracting it keeps all physical indices and the r == 0 sentinel.
+        if self.r >= 2 * CAP {
+            self.r -= CAP;
+            self.w -= CAP;
         }
         cnt
     }
     /// Value arriving at the far end at time t.
     #[inline]
     fn read(&mut self, t: f64) -> f64 {
-        let m = CAP - 1;
-        if self.w == 0 || self.arr[self.r & m] > t {
-            return if self.r == 0 { self.init } else { self.val[self.r & m] };
+        let m = self.samples.len() - 1;
+        if self.w == 0 || self.samples[self.r & m].arr > t {
+            return if self.r == 0 { self.init } else { self.samples[self.r & m].val };
         }
-        while self.r + 1 < self.w && self.arr[(self.r + 1) & m] <= t {
+        while self.r + 1 < self.w && self.samples[(self.r + 1) & m].arr <= t {
             self.r += 1;
         }
-        let v0 = self.val[self.r & m];
+        let v0 = self.samples[self.r & m].val;
         if self.r + 1 < self.w {
-            let (a0, a1) = (self.arr[self.r & m], self.arr[(self.r + 1) & m]);
+            let (a0, a1) = (self.samples[self.r & m].arr, self.samples[(self.r + 1) & m].arr);
             let d = a1 - a0;
             if d > 1e-12 {
-                return v0 + (self.val[(self.r + 1) & m] - v0) * ((t - a0) / d);
+                return v0 + (self.samples[(self.r + 1) & m].val - v0) * ((t - a0) / d);
             }
         }
         v0
@@ -232,29 +261,29 @@ impl Line {
     /// split says where the step fell, rather than as a full step at the next read time.
     #[inline]
     fn read_avg(&mut self, t0: f64, t1: f64) -> f64 {
-        let m = CAP - 1;
-        if self.w == 0 || self.arr[self.r & m] >= t1 {
-            return if self.r == 0 { self.init } else { self.val[self.r & m] };
+        let m = self.samples.len() - 1;
+        if self.w == 0 || self.samples[self.r & m].arr >= t1 {
+            return if self.r == 0 { self.init } else { self.samples[self.r & m].val };
         }
-        while self.r + 1 < self.w && self.arr[(self.r + 1) & m] <= t0 {
+        while self.r + 1 < self.w && self.samples[(self.r + 1) & m].arr <= t0 {
             self.r += 1;
         }
         // before the first sample of the window the signal holds its value
         let mut k = self.r;
         let mut acc = 0.0;
         let mut x = t0;
-        let a_first = self.arr[k & m];
+        let a_first = self.samples[k & m].arr;
         if a_first > t0 {
-            let v = if k == 0 { self.init } else { self.val[k & m] };
+            let v = if k == 0 { self.init } else { self.samples[k & m].val };
             acc += v * (a_first - t0);
             x = a_first;
         }
         while k + 1 < self.w {
-            let (a0, a1) = (self.arr[k & m], self.arr[(k + 1) & m]);
+            let (a0, a1) = (self.samples[k & m].arr, self.samples[(k + 1) & m].arr);
             if a0 >= t1 {
                 break;
             }
-            let (v0, v1) = (self.val[k & m], self.val[(k + 1) & m]);
+            let (v0, v1) = (self.samples[k & m].val, self.samples[(k + 1) & m].val);
             let lo = x.max(a0);
             let hi = t1.min(a1);
             if hi > lo {
@@ -271,36 +300,36 @@ impl Line {
         }
         if x < t1 {
             // past the newest sample: it holds
-            acc += self.val[k & m] * (t1 - x);
+            acc += self.samples[k & m].val * (t1 - x);
         }
         acc / (t1 - t0)
     }
     /// Value that will arrive at time t (t may lie ahead of now); does not move the reader.
     fn peek(&self, t: f64) -> f64 {
-        let m = CAP - 1;
+        let m = self.samples.len() - 1;
         if self.w == 0 {
             return self.init;
         }
         let (mut lo, mut hi) = (self.r, self.w - 1);
-        if self.arr[lo & m] > t {
-            return if self.r == 0 { self.init } else { self.val[lo & m] };
+        if self.samples[lo & m].arr > t {
+            return if self.r == 0 { self.init } else { self.samples[lo & m].val };
         }
         while hi > lo + 1 {
             let mid = (lo + hi) / 2;
-            if self.arr[mid & m] <= t {
+            if self.samples[mid & m].arr <= t {
                 lo = mid;
             } else {
                 hi = mid;
             }
         }
-        let v0 = self.val[lo & m];
-        if hi > lo && self.arr[hi & m] > t {
-            let d = self.arr[hi & m] - self.arr[lo & m];
+        let v0 = self.samples[lo & m].val;
+        if hi > lo && self.samples[hi & m].arr > t {
+            let d = self.samples[hi & m].arr - self.samples[lo & m].arr;
             if d > 1e-12 {
-                return v0 + (self.val[hi & m] - v0) * ((t - self.arr[lo & m]) / d);
+                return v0 + (self.samples[hi & m].val - v0) * ((t - self.samples[lo & m].arr) / d);
             }
         } else if hi > lo {
-            return self.val[hi & m];
+            return self.samples[hi & m].val;
         }
         v0
     }
@@ -384,10 +413,19 @@ impl WavePipe {
 
     /// As `new`, with a muffler exit loss coefficient other than the default.
     pub fn new_with(secs: &[Sec], t_init: f64, t_wall: f64, muffler_zeta: f64) -> Self {
+        Self::at_rate(secs, t_init, t_wall, muffler_zeta, f64::INFINITY)
+    }
+
+    pub(crate) fn at_rate(secs: &[Sec], t_init: f64, t_wall: f64, muffler_zeta: f64, rate: f64) -> Self {
         let mut segs = Vec::new();
         let mut x0 = 0.0;
         let mut add = |len: f64, d: f64, fric: f64, zeta: f64, x0: &mut f64| {
-            segs.push(Seg { len, area: std::f64::consts::FRAC_PI_4 * d * d, dia: d, fric, zeta, absorb_hz: if fric >= 0.1 { absorb_hz() } else { WALL_LOSS_HZ }, absorb: if fric >= 0.1 { absorb_frac() } else { 1.0 - (-wall_loss() * len / (0.5 * d)).exp() }, al: 0.0, al_dt: f64::NAN, lp_r: 1.0, lp_l: 1.0, tl_r: Lp2::default(), tl_l: Lp2::default(), tl_delay: 0.0, bl_r: 1.0, bl_l: 1.0, kh_r: Kirch::default(), kh_l: Kirch::default(), kh_a: 0.0, x0: *x0, right: Line::new(1.0), left: Line::new(1.0), lam_in: 1.0, bet_in: 1.0, lam_out: 1.0, bet_out: 1.0 });
+            // Characteristics travel at >= 0.08 a_ref, with T_ref clamped
+            // to >= 250 K. Allow for both interpolation points and ring slack.
+            let slowest = 0.08 * (GAMMA * R_GAS * 250.0).sqrt();
+            let flights = (rate * len / slowest).ceil() as usize;
+            let cap = flights.saturating_add(8).clamp(16, CAP).next_power_of_two();
+            segs.push(Seg { len, area: std::f64::consts::FRAC_PI_4 * d * d, dia: d, fric, zeta, absorb_hz: if fric >= 0.1 { absorb_hz() } else { WALL_LOSS_HZ }, absorb: if fric >= 0.1 { absorb_frac() } else { 1.0 - (-wall_loss() * len / (0.5 * d)).exp() }, al: 0.0, al_dt: f64::NAN, lp_r: 1.0, lp_l: 1.0, tl_r: Lp2::default(), tl_l: Lp2::default(), tl_delay: 0.0, bl_r: 1.0, bl_l: 1.0, kh_r: Kirch::default(), kh_l: Kirch::default(), kh_a: 0.0, x0: *x0, right: Line::new(1.0, cap), left: Line::new(1.0, cap), lam_in: 1.0, bet_in: 1.0, lam_out: 1.0, bet_out: 1.0 });
             *x0 += len;
         };
         for s in secs {
@@ -622,5 +660,26 @@ impl WavePipe {
         let p = P_ATM * pow_2g_gm1(a);
         let aa = a_ref * a;
         Prim { rho: GAMMA * p / (aa * aa), u: a_ref * (lam - bet) / GM1, p }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compact_line_matches_full_ring_across_growth_shocks_and_wraps() {
+        let mut small = Line::new(1.0, 16);
+        let mut full = Line::new(1.0, CAP);
+        for i in 0..(6 * CAP) {
+            let t = i as f64;
+            let arrival = t + 37.5 + (t * 0.1).sin() * 16.0;
+            let value = 1.0 + 0.2 * (t * 0.7).cos();
+            assert_eq!(small.read_avg(t, t + 1.0), full.read_avg(t, t + 1.0));
+            assert_eq!(small.push(value, arrival, t, t + 1.0), full.push(value, arrival, t, t + 1.0));
+            assert_eq!(small.peek(t + 5.0), full.peek(t + 5.0));
+            assert!(small.w < 3 * CAP);
+        }
+        assert!(small.samples.len() > 16 && small.samples.len() < CAP);
     }
 }

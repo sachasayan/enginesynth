@@ -88,7 +88,7 @@ export class LiveEngine extends EventTarget {
     this.stats = { load: 0, quality: '', dropped: 0 };
     this.engine = ''; this.overrides = {};
     this._qualityPref = quality;
-    this._throttle = 0; this._drive = false; this._auto = true;
+    this._throttle = 0; this._brake = 0; this._drive = false; this._auto = true;
     this._phi = 1; this._overrunFuel = 0; this._limiter = 'fuel'; this._liftoffPops = 0;
     this._blowoff = null; this._whistle = null; // turbo engines only; null = the engine's own setting
     this._pending = new Map(); this._id = 0;
@@ -122,7 +122,7 @@ export class LiveEngine extends EventTarget {
     const startRpm = (this.frame && this.engine === name) ? this.frame[2] : 0;
     const header = await new Promise((resolve, reject) => {
       this._pending.set(id, { resolve, reject });
-      this.output.port.postMessage({ type: 'new', id, req: request(name, overrides), quality: q, startRpm, drive: this._drive, auto: this._auto, throttle: this._throttle, phi: this._phi, overrunFuel: this._overrunFuel, limiter: this._limiter, liftoffPops: this._liftoffPops, blowoff: this._blowoff, whistle: this._whistle });
+      this.output.port.postMessage({ type: 'new', id, req: request(name, overrides), quality: q, startRpm, drive: this._drive, auto: this._auto, throttle: this._throttle, brake: this._brake, phi: this._phi, overrunFuel: this._overrunFuel, limiter: this._limiter, liftoffPops: this._liftoffPops, blowoff: this._blowoff, whistle: this._whistle });
     });
     this.engine = name; this.overrides = overrides;
     this.header = header; this.frame = null;
@@ -140,9 +140,14 @@ export class LiveEngine extends EventTarget {
     if (rebuild && this.engine) return this.setEngine(this.engine, this.overrides);
   }
 
-  setThrottle(x) { this._throttle = Math.min(1, Math.max(0, x)); this.output.port.postMessage({ type: 'throttle', value: this._throttle }); }
-  setBrake(x) { this.output.port.postMessage({ type: 'brake', value: Math.min(1, Math.max(0, x)) }); }
-  setMode(m) { this._drive = m === 'drive'; this.output.port.postMessage({ type: 'drive', value: this._drive }); if (this._drive && !this._auto) this.setAutoShift(false); }
+  setThrottle(x) { if (!Number.isFinite(x)) return; this._throttle = Math.min(1, Math.max(0, x)); this.output.port.postMessage({ type: 'throttle', value: this._throttle }); }
+  setBrake(x) { if (!Number.isFinite(x)) return; this._brake = Math.min(1, Math.max(0, x)); this.output.port.postMessage({ type: 'brake', value: this._brake }); }
+  setMode(m) {
+    this._drive = m === 'drive';
+    this.output.port.postMessage({ type: 'drive', value: this._drive });
+    if (this._drive && !this._auto) this.setAutoShift(false);
+    if (this._drive && this._brake) this.setBrake(this._brake);
+  }
   setAutoShift(b) { this._auto = !!b; this.output.port.postMessage({ type: 'auto', value: this._auto }); }
   shift(dir) { this.output.port.postMessage({ type: 'shift', value: dir > 0 ? 1 : -1 }); }
   /** Fuel-air equivalence ratio: 1 stoichiometric, below lean, above rich (the simulator clamps it to 0.7..1.7). */
