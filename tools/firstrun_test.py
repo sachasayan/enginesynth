@@ -9,7 +9,7 @@ Runs, each in its own browser context (so nothing is remembered from the last):
   first run at 1440x900, 1280x720 and 390x844 (touch): load, the ready screen (intro card, the ripple
     from the key), Space (or a tap) to start, the swell and the lights, the engine in Drive at rest,
     hold to pull away through automatic upshifts, the shift keys wake, E (manual), A (auto), coast
-    until the brake cue, S, the number row;
+    until the brake cue, S, keyboard throttle shortcuts;
   returning visitor: a second load in the same context shows no cues and everything lit;
   space audit: Space with the library drawer open and scrolled, a chip focused, a Workshop slider and
     checkbox focused, About open: no scroll, no click, no panel change, and the throttle rises;
@@ -46,7 +46,6 @@ SHOWN = """(sel) => { const e = document.querySelector(sel); if (!e) return null
 
 # a ghost is a key drawn as its bare outline in the bed (not woken yet): no slab under it
 GHOST = "(sel) => getComputedStyle(document.querySelector(sel)).boxShadow === 'none'"
-LITROW = "() => [...document.querySelectorAll('#pedal .num')].filter((c) => c.classList.contains('lit')).length"
 INTRO = "() => { const I = __app.scene.intro; return I ? { phase: I.phase, reveal: I.reveal, r: I.ripple[0], h: I.ripple[2], dEng: I.dEng, lift: I.lift } : null; }"
 
 results = []
@@ -137,7 +136,7 @@ def first_run(browser, w, h, touch, video=False):
     page.wait_for_timeout(1500)
     st, fr = page.evaluate(ST), page.evaluate(FR)
     q = {s: page.evaluate(SHOWN, s)['o'] for s in ['#tach', '#btnStart', '#topright', '#center']}
-    ghosts = [page.evaluate(GHOST, s_) for s_ in ['#pedal .num', '#btnDown', '#btnUp', '#btnAuto', '#btnBrake', '#btnMode']]
+    ghosts = [page.evaluate(GHOST, s_) for s_ in ['#btnDown', '#btnUp', '#btnAuto', '#btnBrake', '#btnMode']]
     check(fr['stage'] == 'started' and st['lit'] == 1 and all(v == 1 for v in q.values()) and not any(ghosts) and not page.query_selector('.fr-quiet, .fr-noshift'),
           'started: engine lit and every key drawn in full: no ghosts, nothing dimmed, once the engine runs', f'{q}, ghosts {ghosts}')
     page.wait_for_function('() => __app.scene.intro === null', timeout=8000)
@@ -161,10 +160,9 @@ def first_run(browser, w, h, touch, video=False):
     page.wait_for_timeout(350)
     st, fr = page.evaluate(ST), page.evaluate(FR)
     down = page.evaluate("() => document.getElementById('btnStart').classList.contains('down')")
-    row = page.evaluate(LITROW)
-    woke = not any(page.evaluate(GHOST, s_) for s_ in ['#pedal .num', '#btnBrake', '#btnMode', '#btnDown', '#btnAuto'])
-    check(st['thr'] > 0.8 and fr['stage'] == 'driving' and fr['cue'] is None and down and row == 10 and woke and 'fr-quiet' not in st['body'],
-          'first throttle: it pulls away, the space-bar cue stops, the key is down, the row is lit to 0, no key is a ghost', f"throttle {st['thr']:.2f}, {round(st['rpm'])} rpm, {st['speed']:.1f} m/s, stage {fr['stage']}")
+    woke = not any(page.evaluate(GHOST, s_) for s_ in ['#btnBrake', '#btnMode', '#btnDown', '#btnAuto'])
+    check(st['thr'] > 0.8 and fr['stage'] == 'driving' and fr['cue'] is None and down and woke and 'fr-quiet' not in st['body'],
+          'first throttle: it pulls away, the space-bar cue stops, the key is down, no key is a ghost', f"throttle {st['thr']:.2f}, {round(st['rpm'])} rpm, {st['speed']:.1f} m/s, stage {fr['stage']}")
     shot('3-throttle')
     wait_stage(page, 'cue-shift', timeout=40000)
     page.wait_for_timeout(700)
@@ -212,32 +210,21 @@ def first_run(browser, w, h, touch, video=False):
     check(not fr['brakeCue'] and fr['done'].get('brake') == 1 and st['speed'] < v0 - 3 and not page.query_selector('.teach'), 'braking slows the car and ends the cue for good', f"{v0 * 3.6:.0f} -> {st['speed'] * 3.6:.0f} km/h")
     page.wait_for_timeout(600)
     shot('8-end')
-    # part throttle on the number row: 5 lights the row to 5, 0 is full throttle
-    hold5 = (lambda: page.keyboard.down('Digit5')) if not touch else (lambda: cdp.send('Input.dispatchTouchEvent', {'type': 'touchStart', 'touchPoints': [{'x': nums['x'] + nums['w'] * 0.45, 'y': nums['y'] + nums['h'] / 2, 'id': 2}]}))
-    nums = page.evaluate(SHOWN, '#pedal')
-    hold5()
-    page.wait_for_timeout(700)
-    t5, row5 = page.evaluate(ST)['thr'], page.evaluate(LITROW)
-    shot('8a-row-half')
-    (lambda: page.keyboard.up('Digit5'))() if not touch else lift()
-    page.wait_for_timeout(500)
-    row0 = page.evaluate(LITROW)
+    check(page.locator('#pedal, .k-nums').count() == 0, 'no numbered throttle row')
     if not touch:
-        page.keyboard.down('Digit0'); page.wait_for_timeout(500)
-        t0, rowf = page.evaluate(ST)['thr'], page.evaluate(LITROW)
-        page.keyboard.up('Digit0'); page.wait_for_timeout(400)
-    else:
-        cdp.send('Input.dispatchTouchEvent', {'type': 'touchStart', 'touchPoints': [{'x': nums['x'] + nums['w'] * 0.95, 'y': nums['y'] + nums['h'] / 2, 'id': 3}]}); page.wait_for_timeout(500)
-        t0, rowf = page.evaluate(ST)['thr'], page.evaluate(LITROW)
-        lift(); page.wait_for_timeout(400)
-    check(abs(t5 - 0.5) < 0.03 and row5 == 5 and row0 == 0 and t0 > 0.95 and rowf == 10, 'number row: 5 holds half throttle and lights five keys; 0 is full throttle and lights all ten', f'5: throttle {t5:.2f}, {row5} lit; released {row0} lit; 0: throttle {t0:.2f}, {rowf} lit')
-    # one grid: the three wide keys of each row, the number row and the space bar share their left edge, and the legends their two lines
-    if not touch:
-        g = page.evaluate("() => { const r = (s) => document.querySelector(s).getBoundingClientRect(); const b = (s) => Math.round(r(s + ' i').bottom - r(s).bottom); return { left: ['#btnStart', '#pedal .num', '#btnDown', '#btnAuto'].map((s) => Math.round(r(s).left)), right: [Math.round(r('#btnStart').right), Math.round(r('#lever').right)], base: ['#btnDown', '#btnUp', '#btnAuto', '#btnBrake', '#btnMode'].map(b), w: ['#btnDown', '#gear', '#btnUp', '#btnAuto', '#btnBrake', '#btnMode'].map((s) => Math.round(r(s).width)) }; }")
+        for digit, expected in [('5', 0.5), ('0', 1.0)]:
+            page.keyboard.down('Digit' + digit)
+            page.wait_for_timeout(400)
+            actual = page.evaluate(ST)['thr']
+            page.keyboard.up('Digit' + digit)
+            page.wait_for_timeout(400)
+            check(abs(actual - expected) < 0.03 and page.evaluate(ST)['thr'] < 0.03,
+                  f'keyboard {digit} holds {expected:.0%} throttle and releases')
+        g = page.evaluate("() => { const r = (s) => document.querySelector(s).getBoundingClientRect(); const b = (s) => Math.round(r(s + ' i').bottom - r(s).bottom); return { left: ['#btnStart', '#btnDown', '#btnAuto'].map((s) => Math.round(r(s).left)), right: [Math.round(r('#btnStart').right), Math.round(r('#lever').right)], base: ['#btnDown', '#btnUp', '#btnAuto', '#btnBrake', '#btnMode'].map(b), w: ['#btnDown', '#gear', '#btnUp', '#btnAuto', '#btnBrake', '#btnMode'].map((s) => Math.round(r(s).width)) }; }")
         check(len(set(g['left'])) == 1 and abs(g['right'][0] - g['right'][1]) <= 1 and len(set(g['base'])) == 1 and max(g['w']) - min(g['w']) <= 1, 'deck: one grid (shared edges, equal key widths, legends on one baseline)', str(g))
     else:
         page.tap('#btnEngines'); page.wait_for_timeout(700); shot('8b-drawer'); page.tap('#brClose'); page.wait_for_timeout(300)
-    bad, off = overlaps(page, ['#cluster', '#kLetters', '#pedal', '#btnStart', '#center', '#brand', '#topright'])
+    bad, off = overlaps(page, ['#cluster', '#kLetters', '#btnStart', '#center', '#brand', '#topright'])
     check(not bad and not off, 'nothing overlaps or leaves the screen', f'overlap {bad}, off screen {off}')
     check(not logs, 'console clean', '; '.join(logs[:3]))
 
@@ -250,9 +237,9 @@ def first_run(browser, w, h, touch, video=False):
         (page.tap if touch else page.click)('#btnStart')
         page.wait_for_function('() => __app.started && __app.engine.frame', timeout=20000)
         page.wait_for_timeout(1300)
-        q = {s: page.evaluate(SHOWN, s)['o'] for s in ['#tach', '#btnStart', '#pedal', '#btnMode', '#btnBrake', '#topright', '#center']}
+        q = {s: page.evaluate(SHOWN, s)['o'] for s in ['#tach', '#btnStart', '#btnMode', '#btnBrake', '#topright', '#center']}
         st = page.evaluate(ST)
-        q['no ghosts'] = 1 if not any(page.evaluate(GHOST, s_) for s_ in ['#pedal .num', '#btnDown', '#btnAuto', '#btnBrake', '#btnMode']) else 0
+        q['no ghosts'] = 1 if not any(page.evaluate(GHOST, s_) for s_ in ['#btnDown', '#btnAuto', '#btnBrake', '#btnMode']) else 0
         check(not fr['active'] and fr['stage'] == 'off' and pulse == 'none' and all(v == 1 for v in q.values()) and 'fr-' not in st['body'] and not page.query_selector('.teach'),
               'returning visitor: no cues, everything lit', f"{fr}, {q}")
         shot('9-returning')

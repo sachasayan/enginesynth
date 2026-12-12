@@ -37,7 +37,7 @@ const REDUCED = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: 
 const S = {
   engine: null, scene: null, ctx: null, analyser: null, presets: [], name: null, overrides: {},
   started: false, starting: false, mock: false, mode: 'drive', auto: true, LiveEngine: null, preview: null,
-  thrTarget: 0, thr: 0, brake: 0, keysDown: new Set(), pedalDrag: false, pedalId: null, padThr: 0,
+  thrTarget: 0, thr: 0, brake: 0, keysDown: new Set(), padThr: 0,
   rpm: 0, torque: 0, power: 0, lamps: [], lampHold: [], tachMax: 8000, ws: null, busy: false,
   speed: null, observed: {}, demoted: new Set(),
 };
@@ -990,8 +990,7 @@ function keyThrottle(code) {
 const heldThrottle = () => { let t = 0; for (const k of S.keysDown) t = Math.max(t, keyThrottle(k)); return t; };
 function sendThrottle(x) { S.thr = x; if (S.engine) S.engine.setThrottle(x); S.thrSent = x; }
 /** Close the throttle at once if nothing is holding it open any more. */
-function releaseThrottle() { if (S.started && S.engine && !S.pedalDrag && heldThrottle() === 0) sendThrottle(Math.min(S.thr, 0.08)); }
-const NUM_CAPS = [...document.querySelectorAll('#pedal .num')];
+function releaseThrottle() { if (S.started && S.engine && heldThrottle() === 0) sendThrottle(Math.min(S.thr, 0.08)); }
 const CAPS = { KeyQ: 'btnDown', BracketLeft: 'btnDown', KeyE: 'btnUp', BracketRight: 'btnUp', KeyA: 'btnAuto', KeyD: 'btnMode', ArrowLeft: 'btnPrevEng', ArrowRight: 'btnNextEng' };
 /** Press down exactly the caps whose keys (or fingers) are held. */
 function syncCaps() {
@@ -1003,10 +1002,6 @@ function syncCaps() {
   }
   if (S.brakeBtn) held.add('btnBrake');
   for (const id of ['btnStart', 'btnBrake', 'btnDown', 'btnUp', 'btnAuto', 'btnMode', 'btnPrevEng', 'btnNextEng']) $(id).classList.toggle('down', held.has(id));
-  let n = 0;
-  for (const k of S.keysDown) { const t = keyThrottle(k); if (t > 0 && !THR_KEYS.has(k)) n = Math.max(n, Math.round(t * 10)); }
-  if (S.pedalDrag) n = Math.max(n, Math.round((S.pedalVal || 0) * 10));
-  NUM_CAPS.forEach((c, i) => c.classList.toggle('down', i + 1 === n));
 }
 /** Lever, D cap and gear readout follow the mode. */
 function syncDrive() {
@@ -1111,7 +1106,7 @@ function initControls() {
   document.addEventListener('click', (e) => {
     if (e.detail === 0 && e.isTrusted && performance.now() - (S.spaceUpAt || -1e9) < 120) { e.preventDefault(); e.stopImmediatePropagation(); }
   }, true);
-  window.addEventListener('blur', () => { S.keysDown.clear(); S.pedalDrag = false; S.pedalId = null; S.spaceId = null; S.brakeBtn = false; S.startKey = false; syncCaps(); });
+  window.addEventListener('blur', () => { S.keysDown.clear(); S.spaceId = null; S.brakeBtn = false; S.startKey = false; syncCaps(); });
 
   // the space-bar key: a click or tap starts the engine; after that, holding it is full throttle
   const sp = $('btnStart');
@@ -1138,27 +1133,8 @@ function initControls() {
   sp.addEventListener('touchstart', (e) => { if (S.started) e.preventDefault(); }, { passive: false });
   sp.addEventListener('contextmenu', (e) => e.preventDefault());
 
-  // the number row: press or slide along it for 10 to 100% (mouse, pen and touch)
-  const pedal = $('pedal');
-  const fromPointer = (e) => { const r = pedal.getBoundingClientRect(); return clamp(Math.floor((e.clientX - r.left) / r.width * 10) + 1, 1, 10) / 10; };
-  pedal.addEventListener('pointerdown', (e) => {
-    if (S.pedalId !== null && S.pedalId !== e.pointerId) return;   // a second finger on the row is ignored
-    try { pedal.setPointerCapture(e.pointerId); } catch (err) { /* synthetic pointer */ }
-    S.pedalId = e.pointerId; S.pedalDrag = true; S.pedalVal = fromPointer(e);
-    if (S.started && S.pedalVal > S.thr) sendThrottle(S.pedalVal);
-    syncCaps();
-    e.preventDefault();
-  });
-  pedal.addEventListener('pointermove', (e) => { if (S.pedalDrag && e.pointerId === S.pedalId) { S.pedalVal = fromPointer(e); syncCaps(); } });
-  const up = (e) => {
-    if (e.pointerId !== S.pedalId) return;
-    S.pedalDrag = false; S.pedalId = null;
-    releaseThrottle();
-    syncCaps();
-  };
-  for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) pedal.addEventListener(ev, up);
   // no scrolling, zooming, text selection or callout from a finger held on a key
-  for (const b of [pedal, $('btnBrake')]) b.addEventListener('touchstart', (e) => e.preventDefault(), { passive: false });
+  $('btnBrake').addEventListener('touchstart', (e) => e.preventDefault(), { passive: false });
   syncDrive();   // drawn in Drive from the first frame: that is how every visit starts
   $('btnMode').onclick = toggleMode;
   $('lever').onclick = toggleMode;
@@ -1352,10 +1328,9 @@ function loop(now) {
     if (S.scene) { S.scene.update(S.scene.model && S.preview ? S.preview.frame : null); S.scene.render(); }
     return;
   }
-  // throttle: keys, pedal drag or gamepad set a target; the pedal follows it with a short ramp
+  // Follow the keyboard, space bar or gamepad target with a short ramp.
   readGamepad();
   let target = heldThrottle();
-  if (S.pedalDrag) target = Math.max(target, S.pedalVal || 0);
   target = Math.max(target, S.padThr || 0);
   const tau = target > S.thr ? 0.02 : 0.04;
   S.thr += (target - S.thr) * (1 - Math.exp(-dt / tau));
@@ -1399,16 +1374,6 @@ function loop(now) {
       const lit = S.lampHold[k] = Math.max(Math.min(1, f[co + 6 * k + 4] / 1.5), (S.lampHold[k] || 0) * Math.exp(-dt / 0.09));
       S.lamps[k].style.background = lit > 0.03 ? `rgba(255,${Math.round(150 + 90 * lit)},${Math.round(60 + 150 * lit)},${lit.toFixed(2)})` : 'transparent';
       S.lamps[k].style.boxShadow = lit > 0.05 ? `0 0 ${Math.round(14 * lit)}px rgba(255,160,60,${(0.9 * lit).toFixed(2)})` : 'none';
-    }
-    const shown = clamp(S.mock ? f[3] : S.thr, 0, 1);
-    // the number row lights left to right with the throttle: key n is full at n x 10%. The row
-    // follows the real position through a short lag, so a stab of full throttle is seen to build.
-    const row = S.rowShown = (S.rowShown || 0) + (shown - (S.rowShown || 0)) * (1 - Math.exp(-dt / (shown > (S.rowShown || 0) ? 0.07 : 0.1)));
-    const q = Math.round(row * 200) / 200;
-    if (q !== S.rowDrawn) {
-      S.rowDrawn = q;
-      NUM_CAPS.forEach((c, i) => { const f = clamp(q * 10 - i, 0, 1); c.style.setProperty('--f', f.toFixed(2)); c.classList.toggle('lit', f > 0.55); });
-      $('pedal').setAttribute('aria-valuenow', String(Math.round(100 * shown)));
     }
     // gear readout between Q and E: a small tick each time it changes
     const g = S.mode === 'drive' && gear > 0 ? String(Math.round(gear)) : 'N';

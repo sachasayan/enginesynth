@@ -70,17 +70,7 @@
 .key i { position: absolute; left: 9px; right: 4px; bottom: 8px; text-align: left; font-style: normal; font-size: 9px; font-weight: 500; letter-spacing: .1em; text-transform: uppercase; line-height: 1; color: var(--key-sub); white-space: nowrap; transition: color .2s; }
 .key.on b, .key.on i { color: var(--k-on); }
 
-/* 1 to 9 and 0: ten small keys, as wide together as the space bar. They light left to right with the
-   throttle (--f is how much of a key is lit, 0..1): key n is full at n x 10%, and 0 is 100%. */
-.k-nums { display: grid; grid-template-columns: repeat(10, 1fr); gap: var(--kg); width: 100%; touch-action: none; cursor: pointer; transition: opacity .45s var(--k-ease); }
-.key.num { --num-base: var(--key); height: 28px; display: grid; place-items: center; font-size: 12px; font-weight: 500; color: var(--key-ink); pointer-events: none; background: linear-gradient(90deg, var(--k-space-face) calc(var(--f, 0) * 100%), var(--num-base) 0); }
-.key.num.down { color: var(--key-ink); background: linear-gradient(90deg, var(--k-space-face) calc(var(--f, 0) * 100%), var(--key-down) 0); }
-.key.num.lit, .key.num.lit.down { color: var(--k-space-ink); }
-
-/* The deck is one grid of ten columns, set by the number row. Under it, two rows of three wide
-   keys on the same columns, as they sit on a keyboard: Q, the gear numeral's window (where W is),
-   E; then A, S, D. The lever has the tenth column to itself, beside E and D. Every legend sits on
-   the same two lines: the key's letter top left, what it does bottom left. */
+/* Two rows of three wide keys share the last column with the gear lever. */
 .k-letters { display: grid; width: 100%; grid-template-columns: repeat(10, minmax(0, 1fr)); grid-auto-rows: var(--ku); gap: var(--kg); transition: opacity .45s var(--k-ease); }
 .k-letters .key { width: 100%; height: 100%; }
 #btnDown { grid-area: 1 / 1 / 2 / 4; } #gear { grid-area: 1 / 4 / 2 / 7; } #btnUp { grid-area: 1 / 7 / 2 / 10; }
@@ -158,7 +148,6 @@ body.run #btnAbout, body.run #starttext { display: none; }
   background: linear-gradient(to top, rgba(var(--k-scrim), var(--k-scrim-level)) 0%, rgba(var(--k-scrim), calc(var(--k-scrim-level) * .92)) 55%, rgba(var(--k-scrim), calc(var(--k-scrim-level) * .5)) 80%, rgba(var(--k-scrim), 0) 100%); }
 body.run #dash::before { opacity: 1; }
 
-#pedal .key.num.lit { color: var(--k-space-ink); border-color: transparent; }
 
 
 /* ---- a brief emphasis on the tachometer each time the limiter bites */
@@ -206,11 +195,11 @@ body.run #dash::before { opacity: 1; }
   .kb { --ku: 40px; }
 }
 
-/* ---- phones: same caps, sized for thumbs; the number row sits on the space bar */
+/* ---- phones: same caps, sized for thumbs */
 @media (max-width: 900px) {
-  #dash { grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "center center" "cluster letters" "nums nums" "space space"; gap: 8px; padding: 0 10px calc(10px + env(safe-area-inset-bottom, 0px)); }
+  #dash { grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "center center" "cluster letters" "space space"; gap: 8px; padding: 0 10px calc(10px + env(safe-area-inset-bottom, 0px)); }
   .kb { display: contents; --ku: 50px; --kg: 6px; }
-  .k-deck { position: relative; inset: auto; grid-row: 2 / 5; grid-column: 1 / 3; align-self: stretch; justify-self: stretch; margin: -10px -10px -40px; border-radius: 16px 16px 0 0; }
+  .k-deck { position: relative; inset: auto; grid-row: 2 / 4; grid-column: 1 / 3; align-self: stretch; justify-self: stretch; margin: -10px -10px -40px; border-radius: 16px 16px 0 0; }
   #center { grid-area: center; width: auto; justify-self: stretch; gap: 6px; }
   #cluster { grid-area: cluster; width: auto; }
   #tach { width: min(176px, calc(100vw - 244px)); height: min(176px, calc(100vw - 244px)); }
@@ -219,8 +208,6 @@ body.run #dash::before { opacity: 1; }
   .k-lever { grid-area: 1 / 4 / 3 / 5; }
   .k-gear { font-size: 27px; }
   .key b { left: 8px; top: 7px; } .key i { left: 8px; bottom: 7px; }
-  .k-nums { grid-area: nums; --kg: 4px; margin-bottom: var(--k-travel); }
-  .key.num { height: 36px; font-size: 13px; }
   .k-space { grid-area: space; height: 58px; margin-bottom: var(--k-travel); }
   .key b { font-size: 13px; }
   #btnAbout { right: 12px; top: 8px; }
@@ -241,7 +228,7 @@ body.run #dash::before { opacity: 1; }
   #pitch h1 { font-size: 26px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .key, .k-nums, .k-letters, .k-gear, .k-lever, .lv-knob, .k-lit, .k-label, .lv-slot, #pitch, #dash, #top, #cluster, #center, #topright, .engbtn, #espec, #evehicle, .engbtn-go, #readouts { transition-duration: .01s !important; }
+  .key, .k-letters, .k-gear, .k-lever, .lv-knob, .k-lit, .k-label, .lv-slot, #pitch, #dash, #top, #cluster, #center, #topright, .engbtn, #espec, #evehicle, .engbtn-go, #readouts { transition-duration: .01s !important; }
   .k-gear.tick, #tach.kick, .k-auto.nudge, #btnBrake.teach, .browser { animation: none; }
   /* a cue still shows, as a steady accent instead of a loop */
   .k-space.teach { animation: none; box-shadow: 0 var(--k-travel) 0 var(--k-space-side), 0 0 22px 2px var(--k-accent-halo); }
