@@ -34,24 +34,6 @@
 <div id="vignette"></div>
 
 <header id="top">
-  <div id="brand">
-    <label id="elabel" for="btnEngines">&nbsp;</label>
-    <div id="engineActions">
-      <button id="btnEngines" class="engbtn" aria-haspopup="dialog" aria-expanded="false" title="Choose an engine ( / )">
-        <span class="engbtn-go"><span id="curtag" class="tag"></span><span>Engines</span><b id="engcount"></b><i aria-hidden="true">▾</i></span>
-      </button>
-      <div id="engstep" role="group" aria-label="Previous or next engine">
-        <button id="btnPrevEng" class="key mini" aria-label="Previous engine (left arrow)">◀</button>
-        <button id="btnNextEng" class="key mini" aria-label="Next engine (right arrow)">▶</button>
-      </div>
-      <button id="btnWorkshop" class="pill btn" aria-expanded="false" aria-controls="workshop">
-        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1 4h3m4 0h7M1 12h7m4 0h3"/><circle cx="6" cy="4" r="2"/><circle cx="10" cy="12" r="2"/></svg>
-        Workshop
-      </button>
-    </div>
-    <div id="espec">&nbsp;</div>
-    <div id="evehicle" hidden></div>
-  </div>
   <div id="topright">
     <div class="chips" role="group" aria-label="Overlays"><button id="btnWaves" class="on" aria-pressed="true" title="The sound drawn on the floor">Sound waves</button></div>
     <button id="btnAudioInfo" class="pill btn" aria-label="Audio performance info" aria-controls="load" aria-expanded="false">
@@ -81,7 +63,7 @@
   <aside id="brDetail" class="br-detail" aria-live="polite"></aside>
 </div>
 
-<aside id="workshop" class="panel right">
+<aside id="workshop" class="panel" inert>
   <h2>Workshop</h2>
   <p class="hint" id="wsnote">Changes rebuild the engine when you let go of a slider.</p>
   <div class="row seg" id="rowCrank" hidden>
@@ -103,19 +85,31 @@
   <div class="row"><button id="wsReset" class="btn wide">Reset to stock</button></div>
 </aside>
 
-<section id="dash">
+<section id="dash" aria-label="Engine dashboard">
+  <div id="brand" class="deck">
+    <label id="elabel" for="btnEngines">&nbsp;</label>
+    <div id="engineActions">
+      <button id="btnEngines" class="engbtn" aria-haspopup="dialog" aria-expanded="false" title="Choose an engine ( / )">
+        <span class="engbtn-go"><span id="curtag" class="tag"></span><span>Engines</span><b id="engcount"></b><i aria-hidden="true">▾</i></span>
+      </button>
+      <div id="engstep" role="group" aria-label="Previous or next engine">
+        <button id="btnPrevEng" class="key mini" aria-label="Previous engine (left arrow)">◀</button>
+        <button id="btnNextEng" class="key mini" aria-label="Next engine (right arrow)">▶</button>
+      </div>
+      <button id="btnWorkshop" class="pill btn" aria-expanded="false" aria-controls="workshop">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1 4h3m4 0h7M1 12h7m4 0h3"/><circle cx="6" cy="4" r="2"/><circle cx="10" cy="12" r="2"/></svg>
+        Workshop
+      </button>
+    </div>
+    <div id="espec">&nbsp;</div>
+    <div id="evehicle" hidden></div>
+  </div>
   <div id="cluster">
     <canvas id="tach" width="560" height="560"></canvas>
-    <div id="readouts">
-      <div><b id="rTorque">0</b><span>N·m</span></div>
-      <div><b id="rPower">0</b><span>kW</span></div>
-      <div><b id="rHp">0</b><span>hp</span></div>
-    </div>
   </div>
   <!-- The controls are their keys. Layout lives in controls.css part 2; every colour, font and
        surface is a custom property on the skin class of <html> (controls.css part 1). -->
-  <div id="kb" class="kb" role="group" aria-label="Controls">
-    <div class="k-deck" aria-hidden="true"></div>
+  <div id="kb" class="kb deck" role="group" aria-label="Controls">
     <div id="kLetters" class="k-letters">
       <button id="btnDown" class="key k-shift" aria-label="Shift down (Q)"><b>Q</b><i>down</i></button>
       <div id="gear" class="k-gear" aria-label="Gear">1</div>
@@ -126,10 +120,15 @@
       <button id="lever" class="k-lever" tabindex="-1" aria-hidden="true"><span class="lv-d">D</span><span class="lv-n">N</span><span class="lv-slot"></span><span class="lv-knob"></span></button>
     </div>
   </div>
-  <div id="center">
+  <div id="center" class="deck">
+    <div id="readouts">
+      <div><b id="rTorque">0</b><span>N·m</span></div>
+      <div><b id="rPower">0</b><span>kW</span></div>
+      <div><b id="rHp">0</b><span>hp</span></div>
+    </div>
     <div id="lamprow"><span class="cap">combustion</span><div id="lamps"></div><span id="cam" hidden>HIGH CAM</span><span id="cut">FUEL CUT</span></div>
-    <canvas id="scope" width="1200" height="150"></canvas>
-    <canvas id="spec" width="600" height="160"></canvas>
+    <canvas id="scope" aria-label="Waveform" width="1200" height="150"></canvas>
+    <canvas id="spec" aria-label="Spectrogram" width="600" height="160"></canvas>
     <div id="legend" role="group" aria-label="Gas pressure relative to ambient">
       <span>−<i class="pf">0.7</i></span><div id="legendbar"></div><span>+<i class="pf">0.7</i> bar</span>
       <span id="lgcharge" hidden><span>charge air 0</span><span id="legendbar2"></span><span>+<i id="pfc">1.1</i> bar</span></span>

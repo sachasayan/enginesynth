@@ -390,6 +390,11 @@ async function startEngine(resumed) {
   key.setAttribute('aria-label', 'Hold for throttle (Space)');
   $('pitch').inert = true;
   document.body.classList.replace('pre', 'run');
+  // A new preset can wrap the name or add a second pressure scale on phones.
+  const layout = new ResizeObserver(frameEngine);
+  for (const id of ['brand', 'center', 'kb']) layout.observe($(id));
+  window.addEventListener('resize', frameEngine);
+  frameEngine();
   if (focused) key.focus({ preventScroll: true });
   if (orbiting && S.scene.model) S.scene.setView(S.scene.viewName);
   FR.started();
@@ -556,7 +561,26 @@ function haystack(p) {
 }
 const BR = { open: false, filter: 'all', q: '', active: null, shown: [] };
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
-const isPhone = () => window.matchMedia('(max-width: 900px)').matches;
+const isPhone = () => window.matchMedia('(max-width: 760px)').matches;
+function frameEngine() {
+  if (!S.started || !S.scene) return;
+  if (isPhone()) {
+    const top = $('brand').getBoundingClientRect().bottom;
+    const bottom = Math.min($('center').getBoundingClientRect().top, $('kb').getBoundingClientRect().top);
+    S.scene.setInsets(0, 0, top, innerHeight - bottom);
+    return;
+  }
+  const drawer = BR.open ? $('browser') : $('workshop').classList.contains('open') ? $('workshop') : null;
+  const left = drawer ? drawer.offsetLeft + drawer.offsetWidth : 0;
+  const right = innerWidth - $('brand').getBoundingClientRect().left;
+  S.scene.setInsets(left, right);
+}
+function setWorkshop(open) {
+  $('workshop').inert = !open;
+  $('workshop').classList.toggle('open', open);
+  $('btnWorkshop').setAttribute('aria-expanded', String(open));
+  frameEngine();
+}
 const tagFor = (sp) => (sp.generic === false ? el('span', 'tag real', 'Real') : el('span', 'tag gen', 'Generic'));
 
 function buildPicker() {
@@ -726,10 +750,8 @@ function openBrowser() {
   $('brScrim').hidden = false;
   $('browser').classList.remove('detail');
   document.body.classList.add('lib');
-  if (S.scene) S.scene.setShift(isPhone() ? 0 : $('browser').offsetWidth / 2);   // the engine moves to the middle of what is left
   $('btnEngines').setAttribute('aria-expanded', 'true');
-  $('workshop').classList.remove('open');
-  $('btnWorkshop').setAttribute('aria-expanded', 'false');
+  setWorkshop(false);
   BR.active = S.name;
   renderList();
   setActive(BR.shown.includes(S.name) ? S.name : BR.shown[0], true);
@@ -741,7 +763,7 @@ function closeBrowser() {
   $('browser').hidden = true;
   $('brScrim').hidden = true;
   document.body.classList.remove('lib');
-  if (S.scene) S.scene.setShift(0);
+  frameEngine();
   $('btnEngines').setAttribute('aria-expanded', 'false');
   if (document.activeElement && $('browser').contains(document.activeElement)) document.activeElement.blur();
 }
@@ -1063,6 +1085,11 @@ function onKeyDown(e) {
   }
   if (!$('note').hidden && e.key === 'Escape') { closeNote(); return; }
   if (browserKey(e, text)) return;
+  if (e.key === 'Escape' && $('workshop').classList.contains('open')) {
+    setWorkshop(false);
+    $('btnWorkshop').focus({ preventScroll: true });
+    return;
+  }
   if (text) return;
   const arrow = e.code === 'ArrowUp' || e.code === 'ArrowDown';
   if (arrow && isSlider(e.target)) return;                    // arrows move a focused slider
@@ -1159,8 +1186,10 @@ function initControls() {
   $('noteClose').onclick = closeNote;
   $('note').addEventListener('click', (e) => { if (e.target === $('note')) closeNote(); });
   $('heavyKeep').onclick = () => { if (WD.noticeFor) WD.kept.add(WD.noticeFor); hideTooHeavy(); };
-  const toggle = (btn, panel) => () => { const open = !panel.classList.contains('open'); panel.classList.toggle('open', open); btn.setAttribute('aria-expanded', String(open)); };
-  $('btnWorkshop').onclick = () => { if (BR.open) closeBrowser(); toggle($('btnWorkshop'), $('workshop'))(); };
+  $('btnWorkshop').onclick = () => {
+    if (BR.open) closeBrowser();
+    setWorkshop(!$('workshop').classList.contains('open'));
+  };
   initWaves();
 }
 /** The sound picture on the floor (viz/wave-studies.js): on unless ?waves=0 or off; the "Sound
@@ -1219,7 +1248,7 @@ function drawTach(rpm, gear, speed, cut) {
     tctx.beginPath(); tctx.moveTo(c + r0 * Math.cos(a), c + r0 * Math.sin(a)); tctx.lineTo(c + r1 * Math.cos(a), c + r1 * Math.sin(a));
     tctx.lineWidth = major ? 4 : 2; tctx.strokeStyle = v >= red ? 'rgba(255,90,70,.95)' : major ? 'rgba(255,255,255,.85)' : 'rgba(255,255,255,.3)'; tctx.stroke();
     if (major) {
-      tctx.font = `500 ${R * 0.115}px ui-monospace, Menlo, monospace`;
+      tctx.font = `500 ${R * 0.12}px ui-monospace, Menlo, monospace`;
       tctx.fillStyle = v >= red ? 'rgba(255,120,100,.95)' : 'rgba(220,226,236,.85)';
       tctx.fillText(String(Math.round(v / 1000)), c + R * 0.62 * Math.cos(a), c + R * 0.62 * Math.sin(a));
     }
@@ -1236,7 +1265,7 @@ function drawTach(rpm, gear, speed, cut) {
   tctx.fillStyle = over || cut ? '#ffb38f' : '#f3f6fb';
   tctx.font = `600 ${R * 0.21}px ui-monospace, Menlo, monospace`;
   tctx.fillText(String(Math.round(rpm / 10) * 10), c, c - R * 0.03);
-  tctx.font = `500 ${R * 0.075}px -apple-system, system-ui, sans-serif`;
+  tctx.font = `500 ${R * 0.09}px -apple-system, system-ui, sans-serif`;
   tctx.fillStyle = 'rgba(140,150,168,.95)';
   tctx.fillText('RPM', c, c + R * 0.16);
   tctx.fillText('× 1000', c, c - R * 0.50);
@@ -1245,7 +1274,7 @@ function drawTach(rpm, gear, speed, cut) {
   tctx.fillStyle = gear > 0 ? '#ffb04a' : 'rgba(140,150,168,.9)';
   tctx.fillText(gear > 0 ? String(Math.round(gear)) : 'N', c, c + R * 0.60);
   if (gear > 0 || speed > 0.3) {
-    tctx.font = `500 ${R * 0.10}px ui-monospace, Menlo, monospace`;
+    tctx.font = `500 ${R * 0.125}px ui-monospace, Menlo, monospace`;
     tctx.fillStyle = 'rgba(220,226,236,.9)';
     tctx.fillText(`${Math.round(speed * 3.6)} km/h`, c, c + R * 0.84);
   }

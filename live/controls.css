@@ -33,10 +33,9 @@
   --slot-edge: #667080;
   --knob: #dcd9cf;
   --knob-edge: #7d7a72;
-  /* the floor behind the controls is darkened so the caps, and above all a cue, stay the clearest things there */
-  --k-scrim: 4,5,10;              /* r,g,b */
-  --k-scrim-level: .5;
-  /* the bed the keys sit in: a dark deck rising from the bottom edge */
+  --edge: clamp(12px, 1.45vw, 22px);
+  --rail: clamp(350px, 32vw, 426px);
+  --dial: 187px;
   --deck: rgba(7,8,12,.96);
   --deck-edge: rgba(255,255,255,.07);
   --deck-shadow: rgba(0,0,0,.6);
@@ -59,9 +58,22 @@
 }
 
 /* ============================================================ PART 2: layout, states, motion */
-.kb { --ku: clamp(44px, 3.6vw, 56px); --kg: 6px; --kgroup: 12px; --kpad: 18px; position: relative; display: grid; gap: var(--kgroup); justify-items: center; width: calc(10 * var(--ku) + 9 * var(--kg)); padding-bottom: var(--k-travel); }
-/* the bed: one dark deck rising from the bottom edge, so no key floats over the floor */
-.k-deck { position: absolute; z-index: -1; left: calc(-1 * var(--kpad)); right: calc(-1 * var(--kpad)); top: calc(-1 * var(--kpad)); bottom: -60px; border-radius: 14px 14px 0 0; background: var(--deck); box-shadow: 0 0 0 1px var(--deck-edge), 0 -24px 50px var(--deck-shadow); pointer-events: none; }
+/* The three panels share the same surface, rim and shadow as the gear deck. */
+#dash {
+  position: fixed; z-index: 2; right: 0; top: 0; max-height: 100%;
+  width: calc(var(--rail) + 2 * var(--edge)); padding: var(--edge);
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px;
+  overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin;
+  scrollbar-color: var(--key-edge) transparent;
+}
+.deck {
+  min-width: 0; padding: 16px; border-radius: 14px; background: var(--deck);
+  box-shadow: 0 0 0 1px var(--deck-edge), 0 12px 30px var(--deck-shadow);
+}
+#cluster { position: fixed; bottom: var(--edge); left: var(--edge); pointer-events: none; }
+#tach { display: block; width: var(--dial); height: var(--dial); filter: drop-shadow(0 8px 20px var(--deck-shadow)); }
+#center { display: grid; grid-template-columns: minmax(0,1fr); gap: 12px; }
+.kb { --ku: clamp(44px, 5.6vh, 54px); --kg: 7px; display: grid; gap: 12px; padding-bottom: calc(16px + var(--k-travel)); }
 
 .key { position: relative; display: block; margin: 0; padding: 0; font-family: var(--key-font); color: var(--key-ink); background: var(--key); border: 1px solid var(--key-edge); border-radius: var(--key-r); box-shadow: 0 var(--k-travel) 0 var(--key-side); cursor: pointer; touch-action: none; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; outline: none; transition: transform var(--k-press) ease-out, box-shadow var(--k-press) ease-out, background-color .12s, color .2s, border-color .2s, opacity .45s var(--k-ease); }
 .key:focus-visible { border-color: var(--key-sub); }
@@ -71,16 +83,14 @@
 .key.on b, .key.on i { color: var(--k-on); }
 
 /* Two rows of three wide keys share the last column with the gear lever. */
-.k-letters { display: grid; width: 100%; grid-template-columns: repeat(10, minmax(0, 1fr)); grid-auto-rows: var(--ku); gap: var(--kg); transition: opacity .45s var(--k-ease); }
+.k-letters { display: grid; width: 100%; grid-template-columns: repeat(3, minmax(0, 1fr)) 44px; grid-auto-rows: var(--ku); gap: var(--kg); transition: opacity .45s var(--k-ease); }
 .k-letters .key { width: 100%; height: 100%; }
-#btnDown { grid-area: 1 / 1 / 2 / 4; } #gear { grid-area: 1 / 4 / 2 / 7; } #btnUp { grid-area: 1 / 7 / 2 / 10; }
-#btnAuto { grid-area: 2 / 1 / 3 / 4; } #btnBrake { grid-area: 2 / 4 / 3 / 7; } #btnMode { grid-area: 2 / 7 / 3 / 10; }
 .k-gear { display: grid; place-items: center; border-radius: var(--key-r); background: var(--readout); box-shadow: inset 0 0 0 1px var(--readout-edge); font-family: var(--key-font); font-size: calc(var(--ku) * .58); font-weight: 600; line-height: 1; color: var(--key-ink); transition: color .25s, opacity .45s; }
 .drive .k-gear { color: var(--k-on); }
 .k-gear.tick { animation: k-tick .22s var(--k-snap); }
 @keyframes k-tick { 0% { transform: translateY(7px) scale(.82); opacity: .2; } 100% { transform: none; opacity: 1; } }
 
-.k-lever { position: relative; grid-area: 1 / 10 / 3 / 11; padding: 0; margin: 0; border: 0; background: none; cursor: pointer; touch-action: none; -webkit-tap-highlight-color: transparent; outline: none; font-family: var(--key-font); transition: opacity .45s var(--k-ease); }
+.k-lever { position: relative; grid-area: 1 / 4 / 3 / 5; padding: 0; margin: 0; border: 0; background: none; cursor: pointer; touch-action: none; -webkit-tap-highlight-color: transparent; outline: none; font-family: var(--key-font); transition: opacity .45s var(--k-ease); }
 .lv-slot { position: absolute; left: calc(50% - 12px); top: 6px; bottom: 6px; width: 8px; border-radius: 4px; background: var(--slot); box-shadow: 0 0 0 1px var(--slot-edge); }
 .lv-knob { position: absolute; left: calc(50% - 22px); top: calc(100% - 34px); width: 28px; height: 28px; border-radius: 50%; background: var(--knob); box-shadow: 0 var(--k-travel) 0 var(--knob-edge); transition: top .2s var(--k-snap), left .2s var(--k-snap), background-color .2s; }
 .lv-d, .lv-n { position: absolute; left: calc(50% + 12px); font-size: 11px; font-weight: 600; line-height: 1; color: var(--key-sub); transition: color .2s; }
@@ -142,24 +152,18 @@ body.run #pitch { opacity: 0; visibility: hidden; pointer-events: none; }
 #btnAbout { position: fixed; z-index: 12; right: 26px; top: 22px; font-size: 12.5px; opacity: .7; }
 body.run #btnAbout, body.run #starttext { display: none; }
 
-/* ---- a dark fall-off behind the dashboard: the floor is lively, and the controls (above all the
-        one being taught) must stay the clearest thing down here */
-#dash::before { content: ''; position: absolute; z-index: -1; left: 0; right: 0; bottom: 0; height: calc(100% + 50px); pointer-events: none; opacity: 0; transition: opacity .8s var(--k-ease);
-  background: linear-gradient(to top, rgba(var(--k-scrim), var(--k-scrim-level)) 0%, rgba(var(--k-scrim), calc(var(--k-scrim-level) * .92)) 55%, rgba(var(--k-scrim), calc(var(--k-scrim-level) * .5)) 80%, rgba(var(--k-scrim), 0) 100%); }
-body.run #dash::before { opacity: 1; }
-
-
-
 /* ---- a brief emphasis on the tachometer each time the limiter bites */
 #tach.kick { animation: tach-kick .2s ease-out; }
 @keyframes tach-kick { 0% { transform: scale(1.022); filter: drop-shadow(0 8px 30px rgba(0,0,0,.6)) brightness(1.25); } 100% { transform: none; } }
 
 /* the too-heavy notice sits top centre under the top bar, compact, never over the controls */
-.notice { top: 112px; bottom: auto; width: min(560px, calc(100vw - 24px)); padding: 11px 14px; }
+.notice { top: calc(var(--edge) + 48px); bottom: auto; left: calc((100% - var(--rail) - var(--edge)) / 2); width: min(500px, calc(100vw - var(--rail) - 4 * var(--edge))); padding: 11px 14px; }
 .notice p { margin-bottom: 9px; font-size: 13px; line-height: 1.45; }
 .notice-actions .btn { padding: 7px 12px; }
 #cut { white-space: nowrap; }
-@media (max-width: 1399px) { #lamprow .cap { display: none; } }
+#lamprow .cap { color: var(--key-sub); letter-spacing: .1em; font-size: 10px; }
+#lamprow :is(#cut,#cam) { margin-left: auto; font-size: 10px; white-space: nowrap; }
+#lamprow:has(#lamps i:nth-child(11)) .cap, #lamprow:has(#cam:not([hidden])) .cap { display: none; }
 
 /* ---- previous / next engine: two small caps beside the Engines pill (the left and right arrow keys) */
 #engstep { display: flex; gap: 5px; }
@@ -168,9 +172,9 @@ body.run #dash::before { opacity: 1; }
 /* ---- the engine library is a drawer down the left side, above the dashboard: the picture is not
         covered or dimmed (the scene shifts its lens so the engine sits in the middle of what is left),
         and the tachometer, keys and spectrogram stay in view. Details open inside it. */
-@media (min-width: 901px) {
+@media (min-width: 761px) {
   #brScrim { display: none; }
-  .browser { left: 0; top: 0; bottom: 308px; width: 440px; grid-template-columns: minmax(0, 1fr); border-left: 0; border-top: 0; border-radius: 0 0 16px 0; animation: drawer-in .3s var(--k-ease); }
+  .browser { left: 0; top: calc(var(--edge) + 48px); bottom: calc(var(--dial) + 2 * var(--edge)); width: clamp(300px, 30vw, 440px); grid-template-columns: minmax(0, 1fr); border-left: 0; border-radius: 0 16px 16px 0; animation: drawer-in .3s var(--k-ease); }
   .br-head { flex-wrap: wrap; }
   #brSearch { flex: 1 1 100%; order: -1; }
   .br-head .chips { flex: 1; }
@@ -179,39 +183,55 @@ body.run #dash::before { opacity: 1; }
   .browser.detail .br-detail { display: block; }
   .br-detail .back { display: inline-block; }
 }
-@media (min-width: 901px) and (max-width: 1399px) { .browser { width: 380px; } }
-@media (min-width: 901px) and (max-width: 1239px) { .browser { bottom: 258px; } }
-@media (min-width: 901px) and (max-height: 620px) { .browser { bottom: 238px; } }
 @keyframes drawer-in { from { transform: translateX(-36px); opacity: 0; } }
 
-/* ---- narrower desktop windows */
-@media (max-width: 1239px) and (min-width: 901px) {
-  #readouts, #scope { display: none; }
-  #tach { width: 230px; height: 230px; }
-  #cluster { width: 236px; }
-  .kb { --ku: 42px; }
+@media (min-width: 761px) and (max-width: 1239px) {
+  :root { --dial: 153px; }
 }
-@media (max-height: 620px) and (min-width: 901px) {
-  .kb { --ku: 40px; }
+@media (min-width: 761px) and (max-height: 760px) {
+  #dash { gap: 10px; }
+  .deck { padding: 12px; }
+  .kb { --ku: 42px; gap: 9px; padding-bottom: calc(12px + var(--k-travel)); }
+  #engineActions, #espec { margin-top: 9px; }
+  #espec { padding-top: 8px; }
+  #center { gap: 8px; }
+  #scope, #spec { height: clamp(36px, 7vh, 52px); }
 }
-
-/* ---- phones: same caps, sized for thumbs */
-@media (max-width: 900px) {
-  #dash { grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "center center" "cluster letters" "space space"; gap: 8px; padding: 0 10px calc(10px + env(safe-area-inset-bottom, 0px)); }
-  .kb { display: contents; --ku: 50px; --kg: 6px; }
-  .k-deck { position: relative; inset: auto; grid-row: 2 / 4; grid-column: 1 / 3; align-self: stretch; justify-self: stretch; margin: -10px -10px -40px; border-radius: 16px 16px 0 0; }
-  #center { grid-area: center; width: auto; justify-self: stretch; gap: 6px; }
-  #cluster { grid-area: cluster; width: auto; }
-  #tach { width: min(176px, calc(100vw - 244px)); height: min(176px, calc(100vw - 244px)); }
-  .k-letters { grid-area: letters; justify-self: end; align-self: center; margin-bottom: var(--k-travel); width: auto; grid-template-columns: repeat(3, var(--ku)) 44px; grid-auto-rows: 48px; }
-  #btnDown { grid-area: 1 / 1; } #gear { grid-area: 1 / 2; } #btnUp { grid-area: 1 / 3; } #btnAuto { grid-area: 2 / 1; } #btnBrake { grid-area: 2 / 2; } #btnMode { grid-area: 2 / 3; }
-  .k-lever { grid-area: 1 / 4 / 3 / 5; }
-  .k-gear { font-size: 27px; }
-  .key b { left: 8px; top: 7px; } .key i { left: 8px; bottom: 7px; }
-  .k-space { grid-area: space; height: 58px; margin-bottom: var(--k-travel); }
-  .key b { font-size: 13px; }
+@media (min-width: 761px) and (max-height: 620px) {
+  :root { --dial: 140px; --edge: 10px; }
+  #elabel { font-size: 16px; }
+  .deck { padding: 10px; }
+  #scope, #spec { height: 35px; }
+  #center { gap: 6px; }
+}
+@media (max-width: 760px) {
+  :root { --rail: 0px; --edge: 10px; --dial: clamp(88px, 27vw, 116px); }
+  #top { right: var(--edge); }
+  #dash {
+    width: 100%; height: 100%; padding-top: 52px; padding-bottom: max(10px, env(safe-area-inset-bottom));
+    grid-template-columns: var(--dial) minmax(0, 1fr);
+    grid-template-rows: auto minmax(12px, 1fr) auto auto;
+    grid-template-areas: "brand brand" ". ." "sound sound" "tach keys";
+    gap: 9px; pointer-events: none; overflow: visible;
+  }
+  .deck { padding: 10px; }
+  #brand { grid-area: brand; pointer-events: auto; }
+  #elabel { font-size: 17px; }
+  #cluster { grid-area: tach; position: static; align-self: center; }
+  .kb { grid-area: keys; --ku: 43px; --kg: 5px; pointer-events: auto; padding-bottom: 13px; gap: 8px; }
+  .k-letters { grid-template-columns: repeat(3, minmax(0,1fr)) 38px; }
+  .key b { top: 6px; left: 5px; }
+  .key i { left: 5px; bottom: 6px; font-size: 8px; letter-spacing: .04em; }
+  .k-space { height: 44px; }
+  #center { grid-area: sound; gap: 5px; }
+  #spec { height: 42px; }
   #btnAbout { right: 12px; top: 8px; }
-  .notice { top: 196px; }
+  .notice { top: 168px; left: 50%; width: calc(100% - 24px); }
+}
+@media (max-width: 760px) and (max-height: 540px) {
+  #dash { grid-template-columns: var(--dial) minmax(0, 1fr) minmax(240px, 42%); grid-template-areas: "brand brand brand" ". . ." "tach sound keys"; grid-template-rows: auto minmax(0,1fr) auto; align-items: end; }
+  #center { align-self: center; }
+  #lamprow .cap { display: none; }
 }
 @media (max-width: 700px), (max-height: 520px) {
   #pitch { left: 16px; width: min(360px, calc(100% - 32px)); max-height: calc(100% - 76px); padding: 20px; }

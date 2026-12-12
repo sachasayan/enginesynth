@@ -81,6 +81,26 @@ def overlaps(page, sels):
     return bad, off
 
 
+def check_dashboard(page):
+    w = page.viewport_size['width']
+    brand, keys, sound = [page.evaluate(SHOWN, s) for s in ('#brand', '#kb', '#center')]
+    if w > 760:
+        check(brand['x'] > w / 2 and brand['x'] == keys['x'] == sound['x']
+              and brand['w'] == keys['w'] == sound['w'] and brand['y'] < keys['y'] < sound['y'],
+              'engine, controls and instruments form a single column on the right')
+    # Test the actual projection, including the lens offset, after the ignition transition.
+    x, y = page.evaluate("""() => {
+        const s = __app.scene, p = s.controls.target.clone().project(s.camera);
+        return [(1 + p.x) * innerWidth / 2, (1 - p.y) * innerHeight / 2];
+    }""")
+    if w > 760:
+        cx, cy = brand['x'] / 2, page.viewport_size['height'] / 2
+    else:
+        cx, cy = w / 2, (brand['y'] + brand['h'] + min(keys['y'], sound['y'])) / 2
+    check(abs(x - cx) < 3 and abs(y - cy) < 3, 'camera centred in the space beside the panels',
+          f'offset {x - cx:.1f}, {y - cy:.1f} px')
+
+
 def first_run(browser, w, h, touch, video=False):
     tag = f'{w}x{h}'
     print(f'\nfirst run at {tag}{" (touch)" if touch else ""}')
@@ -131,7 +151,7 @@ def first_run(browser, w, h, touch, video=False):
     check(it['phase'] == 'bloom' and lit < 0.9, 'the press sends one swell from the key; the lights are still coming up behind it', f"front at {it['r']:.2f} m, engine at {it['dEng']:.2f} m, lit {lit:.2f}")
     page.wait_for_timeout(250)
     sp2 = page.evaluate(SHOWN, '#btnStart')
-    check(sp2['inView'] and sp2['y'] > h * 0.75 and page.locator('#kb #btnStart').is_visible(),
+    check(sp2['inView'] and page.locator('#kb #btnStart').is_visible(),
           'the start key becomes the dashboard throttle', str(sp2))
     page.wait_for_timeout(1500)
     st, fr = page.evaluate(ST), page.evaluate(FR)
@@ -145,6 +165,7 @@ def first_run(browser, w, h, touch, video=False):
     check(st['thr'] == 0 and st['rpm'] > 300 and st['mode'] == 'drive' and st['auto'] and st['gear'] == 1 and st['speed'] < 0.3 and page.inner_text('#gear') == '1',
           'the engine starts in Drive, first gear, automatic, idling at rest with the throttle shut', f"throttle {st['thr']}, {round(st['rpm'])} rpm, gear {st['gear']}, {st['speed']:.2f} m/s")
     check(page.evaluate(SHOWN, '#pitch')['o'] == 0 and page.evaluate(SHOWN, '#brand')['o'] == 1, 'on start the intro fades and the engine panel appears')
+    check_dashboard(page)
     shot('2-started')
     # first throttle: hold to the limiter
     if touch:
@@ -311,8 +332,9 @@ def space_audit(browser):
     box = {k: page.evaluate(SHOWN, k) for k in ['#browser', '#cluster', '#kb', '#center']}
     bad, off = overlaps(page, ['#browser', '#cluster', '#kb', '#center', '#topright'])
     shift = page.evaluate('() => [__app.scene.shift, __app.scene.shiftTarget]')
-    check(not bad and box['#browser']['x'] == 0 and box['#browser']['w'] <= 460 and abs(shift[0] - box['#browser']['w'] / 2) < 1 and all(box[k]['o'] == 1 for k in box),
-          'drawer: down the left side, tachometer, keys and spectrogram in view, picture shifted by half its width', f"drawer {box['#browser']['w']}x{box['#browser']['h']}, shift {shift[0]:.0f} px, overlaps {bad}")
+    rail = page.viewport_size['width'] - page.evaluate(SHOWN, '#brand')['x']
+    check(not bad and box['#browser']['x'] == 0 and box['#browser']['w'] <= 460 and abs(shift[0] - (box['#browser']['w'] - rail) / 2) < 1 and all(box[k]['o'] == 1 for k in box),
+          'drawer: down the left side, tachometer, keys and spectrogram in view, picture centred between drawer and dashboard', f"drawer {box['#browser']['w']}x{box['#browser']['h']}, shift {shift[0]:.0f} px, overlaps {bad}")
     page.screenshot(path=os.path.join(A.out, 'drawer-1440x900.png'))
     # previous / next engine with the throttle held
     order = page.evaluate("() => { const o = []; for (const c of document.querySelectorAll('#brList .eng')) o.push(c.dataset.name); return o; }")
@@ -332,7 +354,7 @@ def space_audit(browser):
     hold_space('drawer Done button focused: stays open, throttle rises')
     page.click('#brClose'); page.wait_for_timeout(900)
     sh = page.evaluate('() => __app.scene.shift')
-    check(page.evaluate(snap)['lib'] is False and sh == 0, 'Done closes the drawer and the picture moves back', f'shift {sh}')
+    check(page.evaluate(snap)['lib'] is False and abs(sh + rail / 2) < 1, 'Done closes the drawer and the picture moves back', f'shift {sh}')
     page.keyboard.press('ArrowRight')
     page.wait_for_function("() => __app.engine.engine === 'i4' && __app.engine.header === __app.header", timeout=15000)
     check(True, 'Right arrow with the drawer closed steps too (back on i4)')
