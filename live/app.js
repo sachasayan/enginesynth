@@ -191,14 +191,6 @@ async function boot() {
   FR.ready();
   if (S.unknownEngine) { $('starttext').textContent = `There is no engine called “${S.unknownEngine}” here, so this is the ${presetOf(S.name).label}.`; $('starttext').hidden = false; }
 }
-/** The previous/next engine key caps sit just right of the "Engines" pill, whose width changes with its tag. */
-function placeStep() {
-  const g = document.querySelector('.engbtn-go'), b = $('brand').getBoundingClientRect(), r = g.getBoundingClientRect();
-  if (!r.width) return;
-  $('engstep').style.left = `${Math.round(r.right - b.left + 10)}px`;
-  $('engstep').style.top = `${Math.round(r.top - b.top + (r.height - $('engstep').offsetHeight) / 2)}px`;
-}
-window.addEventListener('resize', placeStep);
 /** Tell the scene where the space-bar key is on screen, so the opening ripples start under it. */
 function placeKey() {
   const r = $('btnStart').getBoundingClientRect();
@@ -256,7 +248,6 @@ function showHeader(h) {
   ev.hidden = !veh;
   ev.textContent = veh ? vehicleLine(veh) : '';
   ev.title = veh ? `In Drive this engine pushes its own ${veh.kind}: ${Math.round(veh.mass_kg)} kg is its curb weight plus ${veh.kind === 'motorcycle' ? 'a rider' : 'a driver'}` : '';
-  for (const b of document.querySelectorAll('#views button')) b.classList.toggle('on', b.dataset.view === S.scene.viewName);
   const lamps = $('lamps');
   lamps.replaceChildren();
   S.lamps = [];
@@ -268,7 +259,6 @@ function showHeader(h) {
   const tag = $('curtag');
   tag.className = sp.generic === false ? 'tag real' : 'tag gen';
   tag.textContent = sp.generic === false ? 'Real' : 'Generic';
-  placeStep();
   $('cam').hidden = !(sp.cam_switch_rpm > 0);
   S.camHigh = false;
   if (BR.open) renderDetail(presetOf(BR.active));
@@ -390,12 +380,17 @@ async function startEngine(resumed) {
   document.addEventListener('visibilitychange', () => { if (!document.hidden) again(); });
   // lights up: the engine swings round to its view as the picture brightens, the dials and keys arrive
   $('btnStart').classList.remove('starting');
-  $('start').hidden = true;
-  document.body.classList.replace('pre', 'run');
   const orbiting = S.scene.attract;
   S.scene.setAttract(false);
   placeKey();
   S.scene.ignite();
+  // Freeze the ripple at the intro button before moving that same key to the dashboard.
+  const key = $('btnStart'), focused = document.activeElement === key;
+  $('kb').append(key);
+  key.setAttribute('aria-label', 'Hold for throttle (Space)');
+  $('pitch').inert = true;
+  document.body.classList.replace('pre', 'run');
+  if (focused) key.focus({ preventScroll: true });
   if (orbiting && S.scene.model) S.scene.setView(S.scene.viewName);
   FR.started();
   syncDrive();
@@ -725,6 +720,7 @@ function renderDetail(p) {
   box.appendChild(actions);
 }
 function openBrowser() {
+  setAudioInfo(false);
   BR.open = true;
   $('browser').hidden = false;
   $('brScrim').hidden = false;
@@ -1051,6 +1047,10 @@ function shift(d) {
   }
   S.engine.shift(d);
 }
+function setAudioInfo(open) {
+  $('load').hidden = !open;
+  $('btnAudioInfo').setAttribute('aria-expanded', String(open));
+}
 const openNote = () => { $('note').hidden = false; const c = $('note').querySelector('.card'); c.scrollTop = 0; c.focus({ preventScroll: true }); };
 const closeNote = () => { $('note').hidden = true; };
 /** A field where typing is the point: keys belong to it, including Space. */
@@ -1061,6 +1061,11 @@ function onKeyDown(e) {
   if (e.metaKey || e.ctrlKey || e.altKey) return;            // browser and system shortcuts stay theirs
   const text = isTextField(e.target);
   if (e.code === 'Space' && !text) e.preventDefault();       // no scroll, no click on whatever has focus
+  if (!$('load').hidden && e.key === 'Escape') {
+    setAudioInfo(false);
+    $('btnAudioInfo').focus({ preventScroll: true });
+    return;
+  }
   if (!$('note').hidden && e.key === 'Escape') { closeNote(); return; }
   if (browserKey(e, text)) return;
   if (text) return;
@@ -1168,17 +1173,16 @@ function initControls() {
   $('tach').addEventListener('animationend', () => $('tach').classList.remove('kick'));
   $('btnPrevEng').onclick = () => stepEngine(-1);
   $('btnNextEng').onclick = () => stepEngine(1);
+  $('btnAudioInfo').onclick = () => setAudioInfo($('load').hidden);
+  document.addEventListener('click', (e) => {
+    if (!$('load').hidden && !e.target.closest('#btnAudioInfo, #load')) setAudioInfo(false);
+  });
   $('btnInfo').onclick = openNote;
   $('btnAbout').onclick = openNote;
   $('btnShare').onclick = shareEngine;
   $('noteClose').onclick = closeNote;
   $('note').addEventListener('click', (e) => { if (e.target === $('note')) closeNote(); });
   $('heavyKeep').onclick = () => { if (WD.noticeFor) WD.kept.add(WD.noticeFor); hideTooHeavy(); };
-  for (const b of document.querySelectorAll('#views button')) b.onclick = () => {
-    if (!S.scene) return;
-    S.scene.setView(b.dataset.view);
-    for (const o of document.querySelectorAll('#views button')) o.classList.toggle('on', o === b);
-  };
   const toggle = (btn, panel) => () => { const open = !panel.classList.contains('open'); panel.classList.toggle('open', open); btn.setAttribute('aria-expanded', String(open)); };
   $('btnWorkshop').onclick = () => { if (BR.open) closeBrowser(); toggle($('btnWorkshop'), $('workshop'))(); };
   initWaves();

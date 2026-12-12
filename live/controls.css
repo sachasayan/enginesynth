@@ -40,15 +40,11 @@
   --deck: rgba(7,8,12,.96);
   --deck-edge: rgba(255,255,255,.07);
   --deck-shadow: rgba(0,0,0,.6);
-  /* a key that has not woken yet: its outline in the bed */
-  --k-ghost: #3a404c;
-  --k-ghost-ink: #7a8292;         /* at least 3:1 against the deck, so the bed still reads as keys */
   /* the words on the loading screen */
   --pitch-font: var(--sans);
   --pitch-title: #f1f3f7;
   --pitch-claim: #c3cad6;
   --pitch-note: #7f8898;
-  --pitch-veil: 4,5,10;           /* r,g,b behind the words on a phone, where they lie over the top of the dark engine */
   /* the gear numeral's window in the deck: a readout, not a key */
   --readout: rgba(0,0,0,.42);
   --readout-edge: #3a404c;
@@ -127,31 +123,32 @@ body.run .k-label { opacity: 0; }
 #btnBrake.teach b, #btnBrake.teach i { color: var(--k-accent); }
 @keyframes k-nudge { 50% { border-color: var(--k-on); transform: translateY(-2px); } }
 
-/* ---- before the engine starts: the space bar over a dark engine, nothing else lit */
-#cluster, #center, #topright, .engbtn, #engstep, #espec, #evehicle, #btnWorkshop { transition: opacity .6s var(--k-ease); }
-body.pre #cluster, body.pre #center, body.pre #topright, body.pre .engbtn, body.pre #engstep, body.pre #espec, body.pre #evehicle, body.pre #btnWorkshop { opacity: 0; pointer-events: none; }
-#titlerow { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; transition: opacity .9s .25s; }
-body.pre #titlerow { opacity: 0; transition: none; pointer-events: none; }
-/* ---- the maker's credit: on the loading screen under the note, beside the name while running, and in About */
+/* The dashboard occupies its normal layout while loading, out of the tab order. */
+#dash, #top { transition: opacity .45s var(--k-ease); }
+body.pre :is(#dash, #top) { opacity: 0; visibility: hidden; }
+/* ---- project credit on the intro and in About */
 .credit { margin: 0; font-family: var(--pitch-font); font-size: 12px; line-height: 1.5; color: var(--credit-ink); white-space: nowrap; }
 .credit a { color: var(--credit-link); text-decoration: underline; text-decoration-color: var(--credit-ink); text-underline-offset: 3px; pointer-events: auto; }
 .credit a:hover, .credit a:focus-visible { text-decoration-color: var(--credit-link); outline: none; }
-#credit { font-size: 11.5px; line-height: 1; }
 #pitch .credit { margin-top: 10px; font-size: 12.5px; }
 .card .about-credit { margin: 14px 0 14px; font-size: 13.5px; }
-/* ---- the words on the loading screen: the name, the claim, a quiet technical note. They sit bottom
-        left, where the tachometer arrives on start, clear of the engine and of the ripple's path from
-        the key to the engine; on start they fade and the name is taken up by the small label top left. */
-#pitch { position: fixed; z-index: 4; left: 26px; bottom: 30px; width: min(400px, calc(50vw - 5 * clamp(44px, 3.6vw, 56px) - 98px)); font-family: var(--pitch-font); pointer-events: none; transition: opacity .45s var(--k-ease), transform .7s var(--k-ease); transform-origin: 0 0; }
-#pitch h1 { margin: 0 0 16px; font-size: clamp(42px, 4.35vw, 63px); font-weight: 650; letter-spacing: -.028em; line-height: .98; color: var(--pitch-title); }
-#pitch .claim { margin: 0 0 14px; font-size: clamp(15px, 1.2vw, 17.5px); line-height: 1.45; color: var(--pitch-claim); }
-#pitch .note { margin: 0; font-size: 12.5px; line-height: 1.5; color: var(--pitch-note); }
-body.run #pitch { opacity: 0; transform: translateY(-14px); }
-#start { position: fixed; z-index: 12; left: 50%; bottom: 252px; transform: translateX(-50%); width: min(560px, calc(100vw - 32px)); text-align: center; pointer-events: none; }
-#start > * { pointer-events: auto; }
-#start .startmsg { margin-bottom: 0; }
-#starttext { margin: 0; font-size: 13.5px; line-height: 1.5; color: var(--key-sub); }
-#start .go { margin-top: 14px; }
+/* The intro button becomes the space bar after ignition. Keep its slot during the fade. */
+#pitch {
+  position: fixed; z-index: 4; left: clamp(24px, 5vw, 96px); top: 50%; transform: translateY(-50%);
+  width: clamp(340px, 31vw, 428px); max-height: calc(100% - 40px); overflow: auto;
+  padding: clamp(24px, 2.35vw, 34px); border: 1px solid #50535b; border-radius: 16px;
+  background: #000; box-shadow: 0 18px 54px var(--deck-shadow); font-family: var(--pitch-font);
+  transition: opacity .32s var(--k-ease), visibility 0s .32s;
+}
+#pitch h1 { margin: 0 0 18px; font-size: clamp(42px, 3.9vw, 56px); font-weight: 650; letter-spacing: -.04em; line-height: 1; color: var(--pitch-title); }
+#pitch .claim { margin: 0 0 14px; font-size: 16px; line-height: 1.46; color: var(--pitch-claim); }
+#pitch .note { margin: 0; font-size: 13px; line-height: 1.46; color: var(--pitch-note); }
+#pitch .ignition { height: 50px; margin: 24px 0 var(--k-travel); }
+#pitch .k-space { height: 100%; }
+#pitch .k-label { font-size: 12px; font-weight: 650; letter-spacing: .23em; }
+body.run #pitch { opacity: 0; visibility: hidden; pointer-events: none; }
+#start .startmsg, #starttext { margin: 14px 0 0; font-size: 13.5px; line-height: 1.5; }
+#starttext { color: var(--key-sub); overflow-wrap: anywhere; }
 #btnAbout { position: fixed; z-index: 12; right: 26px; top: 22px; font-size: 12.5px; opacity: .7; }
 body.run #btnAbout, body.run #starttext { display: none; }
 
@@ -161,16 +158,8 @@ body.run #btnAbout, body.run #starttext { display: none; }
   background: linear-gradient(to top, rgba(var(--k-scrim), var(--k-scrim-level)) 0%, rgba(var(--k-scrim), calc(var(--k-scrim-level) * .92)) 55%, rgba(var(--k-scrim), calc(var(--k-scrim-level) * .5)) 80%, rgba(var(--k-scrim), 0) 100%); }
 body.run #dash::before { opacity: 1; }
 
-/* ---- a ghost: a key's outline in the bed. Ghosts belong to the loading screen only: before the
-        start every key but the space bar is one. From the moment the engine starts every key is drawn
-        in full; teaching adds the accent to one thing and never dims the rest. */
-body.pre :is(.key.num, .k-shift, .k-auto, #btnBrake, #btnMode) { --num-base: transparent; border-color: var(--k-ghost); box-shadow: none; color: var(--k-ghost-ink); }
-body.pre :is(.k-shift, .k-auto, #btnBrake, #btnMode) { background: transparent; }
-body.pre :is(.k-shift, .k-auto, #btnBrake, #btnMode) :is(b, i), body.pre .k-gear, body.pre .k-lever :is(.lv-d, .lv-n) { color: var(--k-ghost-ink); }
-body.pre .k-lever .lv-knob { background: var(--deck); box-shadow: 0 0 0 1px var(--k-ghost-ink); }
-body.pre .k-lever .lv-slot { background: transparent; box-shadow: 0 0 0 1px var(--k-ghost); }
 #pedal .key.num.lit { color: var(--k-space-ink); border-color: transparent; }
-body.pre :is(.k-nums, .k-letters) { pointer-events: none; }
+
 
 /* ---- a brief emphasis on the tachometer each time the limiter bites */
 #tach.kick { animation: tach-kick .2s ease-out; }
@@ -184,8 +173,7 @@ body.pre :is(.k-nums, .k-letters) { pointer-events: none; }
 @media (max-width: 1399px) { #lamprow .cap { display: none; } }
 
 /* ---- previous / next engine: two small caps beside the Engines pill (the left and right arrow keys) */
-#brand { position: relative; }
-#engstep { position: absolute; display: flex; gap: 5px; }
+#engstep { display: flex; gap: 5px; }
 .key.mini { width: 30px; height: 26px; display: grid; place-items: center; font-size: 9px; color: var(--key-ink); }
 
 /* ---- the engine library is a drawer down the left side, above the dashboard: the picture is not
@@ -216,7 +204,6 @@ body.pre :is(.k-nums, .k-letters) { pointer-events: none; }
 }
 @media (max-height: 620px) and (min-width: 901px) {
   .kb { --ku: 40px; }
-  #start { bottom: 216px; }
 }
 
 /* ---- phones: same caps, sized for thumbs; the number row sits on the space bar */
@@ -236,21 +223,25 @@ body.pre :is(.k-nums, .k-letters) { pointer-events: none; }
   .key.num { height: 36px; font-size: 13px; }
   .k-space { grid-area: space; height: 58px; margin-bottom: var(--k-travel); }
   .key b { font-size: 13px; }
-  #start { bottom: 96px; }
   #btnAbout { right: 12px; top: 8px; }
-  #titlerow { gap: 10px; }
-  #credit { font-size: 10.5px; }
-  /* no room beside the engine on a phone: the words go to the top, over a veil that fades the top of the dark engine out under them */
-  #pitch { left: 0; right: 0; top: 0; bottom: auto; width: auto; padding: 14px 64px 56px 14px; background: linear-gradient(to bottom, rgba(var(--pitch-veil), .94) 0%, rgba(var(--pitch-veil), .86) 62%, rgba(var(--pitch-veil), 0) 100%); }
-  #pitch h1 { font-size: 40px; margin-bottom: 10px; }
-  #pitch .claim { font-size: 15px; margin-bottom: 8px; }
-  #pitch .note { font-size: 11.5px; }
-  body.run #pitch { transform: none; }
   .notice { top: 196px; }
 }
-
+@media (max-width: 700px), (max-height: 520px) {
+  #pitch { left: 16px; width: min(360px, calc(100% - 32px)); max-height: calc(100% - 76px); padding: 20px; }
+  #pitch h1 { font-size: 36px; margin-bottom: 12px; }
+  #pitch .claim { font-size: 14px; margin-bottom: 8px; }
+  #pitch .note, #pitch .credit { font-size: 12px; }
+  #pitch .ignition { margin-top: 16px; height: 46px; }
+}
+@media (max-width: 540px) {
+  #pitch { top: auto; bottom: max(16px, env(safe-area-inset-bottom)); transform: none; }
+}
+@media (max-height: 440px) and (min-width: 541px) {
+  #pitch { max-height: calc(100% - 20px); padding: 14px 18px; }
+  #pitch h1 { font-size: 26px; }
+}
 @media (prefers-reduced-motion: reduce) {
-  .key, .k-nums, .k-letters, .k-gear, .k-lever, .lv-knob, .k-lit, .k-label, .lv-slot, #pitch, #cluster, #center, #topright, .engbtn, #espec, #evehicle, #btnWorkshop, #title, .engbtn-go, #readouts { transition-duration: .01s !important; }
+  .key, .k-nums, .k-letters, .k-gear, .k-lever, .lv-knob, .k-lit, .k-label, .lv-slot, #pitch, #dash, #top, #cluster, #center, #topright, .engbtn, #espec, #evehicle, .engbtn-go, #readouts { transition-duration: .01s !important; }
   .k-gear.tick, #tach.kick, .k-auto.nudge, #btnBrake.teach, .browser { animation: none; }
   /* a cue still shows, as a steady accent instead of a loop */
   .k-space.teach { animation: none; box-shadow: 0 var(--k-travel) 0 var(--k-space-side), 0 0 22px 2px var(--k-accent-halo); }

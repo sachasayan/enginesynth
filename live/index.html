@@ -35,25 +35,33 @@
 
 <header id="top">
   <div id="brand">
-    <div id="titlerow"><div id="title">Engine Synthesizer</div><span id="credit" class="credit">Time Stolen by <a href="https://joeljohnson.com" target="_blank" rel="noopener">Joel Johnson</a></span></div>
-    <button id="btnEngines" class="engbtn" aria-haspopup="dialog" aria-expanded="false" title="Choose an engine ( / )">
-      <span id="elabel">&nbsp;</span>
-      <span class="engbtn-go"><span id="curtag" class="tag"></span><span>Engines</span><b id="engcount"></b><i aria-hidden="true">▾</i></span>
-    </button>
-    <div id="engstep" role="group" aria-label="Previous or next engine"><button id="btnPrevEng" class="key mini" aria-label="Previous engine (left arrow)">◀</button><button id="btnNextEng" class="key mini" aria-label="Next engine (right arrow)">▶</button></div>
+    <label id="elabel" for="btnEngines">&nbsp;</label>
+    <div id="engineActions">
+      <button id="btnEngines" class="engbtn" aria-haspopup="dialog" aria-expanded="false" title="Choose an engine ( / )">
+        <span class="engbtn-go"><span id="curtag" class="tag"></span><span>Engines</span><b id="engcount"></b><i aria-hidden="true">▾</i></span>
+      </button>
+      <div id="engstep" role="group" aria-label="Previous or next engine">
+        <button id="btnPrevEng" class="key mini" aria-label="Previous engine (left arrow)">◀</button>
+        <button id="btnNextEng" class="key mini" aria-label="Next engine (right arrow)">▶</button>
+      </div>
+      <button id="btnWorkshop" class="pill btn" aria-expanded="false" aria-controls="workshop">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1 4h3m4 0h7M1 12h7m4 0h3"/><circle cx="6" cy="4" r="2"/><circle cx="10" cy="12" r="2"/></svg>
+        Workshop
+      </button>
+    </div>
     <div id="espec">&nbsp;</div>
     <div id="evehicle" hidden></div>
   </div>
   <div id="topright">
-    <div id="views" class="chips" role="group" aria-label="Camera">
-      <button data-view="engine" class="on">Engine</button>
-      <button data-view="wide">Wide</button>
-      <button data-view="exhaust">Tailpipe</button>
-      <button data-view="front">End-on</button>
-      <button data-view="top">Above</button>
-    </div>
     <div class="chips" role="group" aria-label="Overlays"><button id="btnWaves" class="on" aria-pressed="true" title="The sound drawn on the floor">Sound waves</button></div>
-    <div id="load" class="pill" title="Share of real time the audio thread spends simulating"><span>audio thread</span><b id="loadval">--</b><i id="quality"></i></div>
+    <button id="btnAudioInfo" class="pill btn" aria-label="Audio performance info" aria-controls="load" aria-expanded="false">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.5"/><path d="M8 7.5v3.7M8 4.7V5"/></svg>
+      Audio
+    </button>
+    <div id="load" hidden>
+      <div>Audio thread <b id="loadval">--</b></div>
+      <div id="quality"></div>
+    </div>
     <button id="btnShare" class="pill btn ico" title="Copy a link to this engine" aria-label="Share: copy a link to this engine"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6.5 9.5l3-3M7 4.5l1.2-1.2a2.8 2.8 0 014 4L11 8.5M9 11.5l-1.2 1.2a2.8 2.8 0 01-4-4L5 7.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg><span>Share</span></button>
     <button id="btnInfo" class="pill btn ico" title="About this app and what is simulated" aria-label="About this app and what is simulated"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 7.2v4M8 4.6v.2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg><span>About</span></button>
   </div>
@@ -73,7 +81,6 @@
   <aside id="brDetail" class="br-detail" aria-live="polite"></aside>
 </div>
 
-<button id="btnWorkshop" class="tab right" aria-expanded="false">Workshop</button>
 <aside id="workshop" class="panel right">
   <h2>Workshop</h2>
   <p class="hint" id="wsnote">Changes rebuild the engine when you let go of a slider.</p>
@@ -121,16 +128,14 @@
       <button id="btnMode" class="key k-drive" aria-pressed="false" aria-label="Drive or neutral (D)"><b>D</b><i>drive</i></button>
       <button id="lever" class="k-lever" tabindex="-1" aria-hidden="true"><span class="lv-d">D</span><span class="lv-n">N</span><span class="lv-slot"></span><span class="lv-knob"></span></button>
     </div>
-    <button id="btnStart" class="key k-space loading" disabled aria-label="Start the engine, then hold for throttle (Space)"><span class="k-lit"></span><span id="startlabel" class="k-label">loading</span></button>
   </div>
   <div id="center">
     <div id="lamprow"><span class="cap">combustion</span><div id="lamps"></div><span id="cam" hidden>HIGH CAM</span><span id="cut">FUEL CUT</span></div>
     <canvas id="scope" width="1200" height="150"></canvas>
     <canvas id="spec" width="600" height="160"></canvas>
-    <div id="legend">
+    <div id="legend" role="group" aria-label="Gas pressure relative to ambient">
       <span>−<i class="pf">0.7</i></span><div id="legendbar"></div><span>+<i class="pf">0.7</i> bar</span>
       <span id="lgcharge" hidden><span>charge air 0</span><span id="legendbar2"></span><span>+<i id="pfc">1.1</i> bar</span></span>
-      <span class="cap">gas pressure relative to ambient · header glow = gas temperature</span>
     </div>
   </div>
 </section>
@@ -173,17 +178,11 @@
       <li><b>Rotor flank shape</b>: a circular arc that stays just clear of the housing, standing in for the real flank and its combustion pocket.</li>
       <li><b>Where the pipes run and what the parts look like</b>: lengths and diameters are the simulated ones; the routing and shapes are a drawing. The picture is stroboscopic, so the engine appears to turn slowly.</li>
     </ul>
-    <p class="credit about-credit">Time Stolen by <a href="https://joeljohnson.com" target="_blank" rel="noopener">Joel Johnson</a></p>
+    <p class="credit about-credit">Based on a project by <a href="https://joeljohnson.com" target="_blank" rel="noopener">Joel Johnson</a></p>
     <button id="noteClose" class="btn wide">Close</button>
   </div>
 </div>
 
-<!-- Before the engine starts the space-bar key (in #kb) is the only lit thing. This layer holds
-     only what must be said: a failure message, or that a linked engine does not exist. -->
-<div id="start">
-  <div id="startmsg" class="startmsg" role="alert" hidden></div>
-  <p id="starttext" hidden></p>
-</div>
 <!-- ============================================================================================
      LOADING-SCREEN COPY. Edit the three lines here; nothing else
      depends on them. Shown until the engine starts, on every visit.
@@ -191,8 +190,15 @@
 <div id="pitch">
   <h1>Engine Synthesizer</h1>
   <p class="claim">Sound is computed from the pressure waves travelling through a simulated engine's cylinders, intake and exhaust. No recordings.</p>
-  <p class="note">Simulation runs locally on your CPU. Best on desktop; downsampled for mobile.</p>
-  <p class="credit">Time Stolen by <a href="https://joeljohnson.com" target="_blank" rel="noopener">Joel Johnson</a></p>
+  <p class="note">The simulation runs locally on your CPU. For best performance, use a desktop.</p>
+  <p class="credit">Based on a project by <a href="https://joeljohnson.com" target="_blank" rel="noopener">Joel Johnson</a></p>
+  <div id="start">
+    <div id="startmsg" class="startmsg" role="alert" hidden></div>
+    <p id="starttext" hidden></p>
+  </div>
+  <div class="ignition">
+    <button id="btnStart" class="key k-space loading" disabled aria-label="Start the engine, then hold for throttle (Space)"><span class="k-lit"></span><span id="startlabel" class="k-label">loading</span></button>
+  </div>
 </div>
 <button id="btnAbout" class="linkbtn">About</button>
 <div id="err"></div>

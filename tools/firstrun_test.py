@@ -6,7 +6,7 @@ usage: firstrun_test.py [base-url] [--out dir] [--video] [--only 1440x900]
   --video  also record the 1440x900 run (webm; converted to mp4 when ffmpeg is installed)
 
 Runs, each in its own browser context (so nothing is remembered from the last):
-  first run at 1440x900, 1280x720 and 390x844 (touch): load, the ready screen (ghost keys, the ripple
+  first run at 1440x900, 1280x720 and 390x844 (touch): load, the ready screen (intro card, the ripple
     from the key), Space (or a tap) to start, the swell and the lights, the engine in Drive at rest,
     hold to pull away through automatic upshifts, the shift keys wake, E (manual), A (auto), coast
     until the brake cue, S, the number row;
@@ -99,21 +99,24 @@ def first_run(browser, w, h, touch, video=False):
     page.wait_for_timeout(1300 if video else 700)
     fr = page.evaluate(FR)
     sp, tach, top = page.evaluate(SHOWN, '#btnStart'), page.evaluate(SHOWN, '#cluster'), page.evaluate(SHOWN, '#topright')
-    ghosts = [page.evaluate(GHOST, s_) for s_ in ['#pedal .num', '#btnDown', '#btnUp', '#btnAuto', '#btnBrake', '#btnMode']]
-    check(fr['stage'] == 'ready' and fr['cue'] == 'space' and sp['o'] == 1 and tach['o'] == 0 and top['o'] == 0 and page.evaluate('() => __app.scene.lit') == 0 and all(ghosts) and not page.evaluate(GHOST, '#btnStart'),
-          'ready screen: only the space bar is lit in a bed of ghost keys, the engine is dark', f"{fr['stage']}, cue {fr['cue']}, space {sp['o']}, tach {tach['o']}, ghosts {ghosts}")
+    check(fr['stage'] == 'ready' and fr['cue'] == 'space' and sp['o'] == 1 and tach['o'] == 0 and top['o'] == 0
+          and page.evaluate('() => __app.scene.lit') == 0 and page.locator('#dash').is_hidden()
+          and page.locator('#pitch #btnStart').is_visible(),
+          'ready screen shows Start inside the intro card and hides the dashboard', str(fr))
     # the heartbeat: one ripple leaves the point under the key and passes under the engine
     page.wait_for_function("() => { const I = __app.scene.intro; return I && I.phase === 'ready' && I.ripple[2] > 0.02 && I.ripple[0] > 0.45 * I.dEng && I.ripple[0] < 0.75 * I.dEng; }", timeout=15000)
     it = page.evaluate(INTRO)
     key = page.evaluate("() => { const S = __app, I = S.scene.intro, v = I.key.clone().project(S.scene.camera), r = document.getElementById('btnStart').getBoundingClientRect(); return [(v.x + 1) / 2 * innerWidth - (r.left + r.width / 2), (1 - v.y) / 2 * innerHeight - (r.top + r.height / 2)]; }")
     check(it['reveal'] >= 5 and abs(key[0]) < 6 and abs(key[1]) < 6, 'the floor has spread and its ripple starts under the key', f"ripple at {it['r']:.2f} m of {it['dEng']:.2f} to the engine, height {it['h']:.3f}; origin off the key centre by {key[0]:.1f}, {key[1]:.1f} px")
-    check(abs((sp['x'] + sp['w'] / 2) - w / 2) < 2 and sp['y'] > h * 0.75, 'the space bar is low and centred', f"centre x {sp['x'] + sp['w'] / 2}, top {sp['y']} of {h}")
     pt = page.evaluate(SHOWN, '#pitch')
     words = page.inner_text('#pitch')
-    # on a phone the words' box (with its veil) spans the top; their right padding keeps the text clear of About
-    bad, off = overlaps(page, ['#pitch', '#btnStart', '#kLetters', '#pedal'] + ([] if touch else ['#btnAbout']))
-    check(pt['o'] == 1 and pt['inView'] and not bad and 'Engine Synthesizer' in words and 'No recordings.' in words and 'locally on your CPU' in words and 'Time Stolen by Joel Johnson' in words,
-          'the loading screen says what this is (title, claim, note), clear of the keys', f"{pt['w']}x{pt['h']} at {pt['x']},{pt['y']}; overlaps {bad}")
+    bad, off = overlaps(page, ['#pitch', '#btnAbout'])
+    check(pt['o'] == 1 and pt['inView'] and not bad and 'Engine Synthesizer' in words and 'No recordings.' in words
+          and 'locally on your CPU' in words and 'Based on a project by Joel Johnson' in words,
+          'the intro fits on screen and leaves About clear', f"{pt}, overlaps {bad}")
+    check(touch or (abs(pt['y'] + pt['h'] / 2 - h / 2) < 2 and pt['x'] + pt['w'] < w / 2),
+          'desktop intro is centered vertically on the left', str(pt))
+    check(page.locator('#pitch .credit a[href="https://joeljohnson.com"], #note .credit a[href="https://joeljohnson.com"]').count() == 2, 'intro and About keep the project link')
     shot('1-ready')
     # start: Space on a keyboard, a tap on a touch screen
     if touch:
@@ -129,7 +132,8 @@ def first_run(browser, w, h, touch, video=False):
     check(it['phase'] == 'bloom' and lit < 0.9, 'the press sends one swell from the key; the lights are still coming up behind it', f"front at {it['r']:.2f} m, engine at {it['dEng']:.2f} m, lit {lit:.2f}")
     page.wait_for_timeout(250)
     sp2 = page.evaluate(SHOWN, '#btnStart')
-    check(sp2['x'] == sp['x'] and sp2['y'] == sp['y'] and sp2['w'] == sp['w'], 'the key that started the engine has not moved', f"{sp['x']},{sp['y']} -> {sp2['x']},{sp2['y']}")
+    check(sp2['inView'] and sp2['y'] > h * 0.75 and page.locator('#kb #btnStart').is_visible(),
+          'the start key becomes the dashboard throttle', str(sp2))
     page.wait_for_timeout(1500)
     st, fr = page.evaluate(ST), page.evaluate(FR)
     q = {s: page.evaluate(SHOWN, s)['o'] for s in ['#tach', '#btnStart', '#topright', '#center']}
@@ -141,13 +145,13 @@ def first_run(browser, w, h, touch, video=False):
     st = page.evaluate(ST)
     check(st['thr'] == 0 and st['rpm'] > 300 and st['mode'] == 'drive' and st['auto'] and st['gear'] == 1 and st['speed'] < 0.3 and page.inner_text('#gear') == '1',
           'the engine starts in Drive, first gear, automatic, idling at rest with the throttle shut', f"throttle {st['thr']}, {round(st['rpm'])} rpm, gear {st['gear']}, {st['speed']:.2f} m/s")
-    check(page.evaluate(SHOWN, '#pitch')['o'] == 0 and page.evaluate(SHOWN, '#title')['o'] == 1, 'on start the words fade and the name is the small label top left')
+    check(page.evaluate(SHOWN, '#pitch')['o'] == 0 and page.evaluate(SHOWN, '#brand')['o'] == 1, 'on start the intro fades and the engine panel appears')
     shot('2-started')
     # first throttle: hold to the limiter
     if touch:
         # a real finger, through the browser's touch input (not a synthetic pointer event)
         cdp = ctx.new_cdp_session(page)
-        fx, fy = sp['x'] + sp['w'] * 0.5, sp['y'] + sp['h'] * 0.5
+        fx, fy = sp2['x'] + sp2['w'] * 0.5, sp2['y'] + sp2['h'] * 0.5
         hold = lambda: cdp.send('Input.dispatchTouchEvent', {'type': 'touchStart', 'touchPoints': [{'x': fx, 'y': fy, 'id': 1}]})
         lift = lambda: cdp.send('Input.dispatchTouchEvent', {'type': 'touchEnd', 'touchPoints': []})
     else:
@@ -233,7 +237,7 @@ def first_run(browser, w, h, touch, video=False):
         check(len(set(g['left'])) == 1 and abs(g['right'][0] - g['right'][1]) <= 1 and len(set(g['base'])) == 1 and max(g['w']) - min(g['w']) <= 1, 'deck: one grid (shared edges, equal key widths, legends on one baseline)', str(g))
     else:
         page.tap('#btnEngines'); page.wait_for_timeout(700); shot('8b-drawer'); page.tap('#brClose'); page.wait_for_timeout(300)
-    bad, off = overlaps(page, ['#cluster', '#kLetters', '#pedal', '#btnStart', '#center', '#brand', '#topright', '#btnWorkshop'])
+    bad, off = overlaps(page, ['#cluster', '#kLetters', '#pedal', '#btnStart', '#center', '#brand', '#topright'])
     check(not bad and not off, 'nothing overlaps or leaves the screen', f'overlap {bad}, off screen {off}')
     check(not logs, 'console clean', '; '.join(logs[:3]))
 
@@ -356,9 +360,7 @@ def space_audit(browser):
     check(v == 'flat 6' and thr == 0, 'search box: Space and digits type, no throttle', f'value {v!r}, throttle {thr}')
     page.fill('#brSearch', '')
     page.keyboard.press('Escape')
-    # a view chip focused
-    page.focus('#views button[data-view=wide]')
-    hold_space('a view chip focused: view unchanged, throttle rises')
+    check(page.locator('[data-view]').count() == 0, 'camera preset buttons absent')
     page.focus('#btnWaves')
     hold_space('the sound-waves chip focused: not toggled, throttle rises')
     page.focus('#btnShare')
@@ -378,6 +380,12 @@ def space_audit(browser):
     page.focus('#wsReset')
     hold_space('Workshop reset button focused: not pressed, throttle rises')
     page.click('#btnWorkshop')
+    check(page.locator('#top .credit, #titlerow, #legend .cap').count() == 0, 'no running title strip or pressure caption')
+    check(page.is_visible('#brand #btnWorkshop') and page.is_hidden('#load'), 'Workshop is in the engine panel, audio stats initially hidden')
+    page.click('#btnAudioInfo')
+    check(page.is_visible('#load') and page.inner_text('#loadval') != '--', 'audio info reveals current load')
+    page.keyboard.press('Escape')
+    check(page.is_hidden('#load'), 'Escape dismisses audio info')
     # About open (a scrolling card)
     page.click('#btnInfo')
     page.wait_for_timeout(200)
@@ -388,11 +396,7 @@ def space_audit(browser):
     # the controls' own caps focused
     page.focus('#btnMode')
     hold_space('D key cap focused: mode unchanged, throttle rises')
-    page.focus('#credit a')
-    hold_space('the credit link focused: not followed, throttle rises')
     check(len(ctx.pages) == 1 and page.url.startswith(A.base), 'no new tab or navigation came of it', f'{len(ctx.pages)} page(s)')
-    cr = page.evaluate("() => { const a = document.querySelector('#credit a'); return [document.getElementById('credit').innerText, a.href, a.target, a.rel]; }")
-    check(cr == ['Time Stolen by Joel Johnson', 'https://joeljohnson.com/', '_blank', 'noopener'] and page.evaluate(SHOWN, '#credit')['o'] == 1 and page.evaluate(SHOWN, '#credit')['inView'], 'the credit is on screen while running and links to joeljohnson.com in a new tab', str(cr))
     check(page.evaluate(ST)['mode'] == 'drive', 'still in Drive after all that')
     check(not logs, 'console clean', '; '.join(logs[:3]))
     ctx.close()
@@ -405,8 +409,8 @@ def space_audit(browser):
     page.wait_for_function('() => __app.started && __app.engine.frame', timeout=20000)
     page.wait_for_timeout(3500)
     page.click('#btnEngines'); page.keyboard.down('Space'); page.wait_for_timeout(1500)
-    bad, off = overlaps(page, ['#browser', '#cluster', '#kb', '#center', '#views', '#btnWaves', '#load', '#btnShare', '#btnInfo'])   # the top bar's own box is wider than its chips
-    print('     drawer', page.evaluate(SHOWN, '#browser'), 'views', page.evaluate(SHOWN, '#views'))
+    bad, off = overlaps(page, ['#browser', '#cluster', '#kb', '#center', '#btnWaves', '#btnAudioInfo', '#btnShare', '#btnInfo'])   # the top bar's own box is wider than its chips
+    print('     drawer', page.evaluate(SHOWN, '#browser'), 'waves', page.evaluate(SHOWN, '#btnWaves'))
     page.screenshot(path=os.path.join(A.out, 'drawer-1280x720.png'))
     check(not bad, 'drawer at 1280x720: nothing under it but the picture', str(bad))
     page.keyboard.up('Space')
