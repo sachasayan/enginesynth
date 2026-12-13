@@ -663,6 +663,9 @@ pub struct EngineSpec {
     pub collector_vol: f64,
     #[serde(default = "nan")]
     pub secondary_len: f64,
+    /// Relative acoustic path from each collector, preserving Workshop length scaling.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub secondary_len_scale: Vec<f64>,
     #[serde(default = "nan")]
     pub secondary_d: f64,
     /// "none": each collector has its own outlet. "y": all merge into one. "x": merge, two outlets.
@@ -782,6 +785,10 @@ pub struct EngineSpec {
 }
 
 impl EngineSpec {
+    pub fn secondary_length(&self, group: usize) -> f64 {
+        self.secondary_len * self.secondary_len_scale.get(group).copied().unwrap_or(1.0)
+    }
+
     /// Apply the same named field edits and validation in the CLI and worklet.
     pub fn with_overrides(self, overrides: &serde_json::Value) -> Result<Self, String> {
         if overrides.is_null() {
@@ -899,6 +906,12 @@ impl EngineSpec {
         }
         if !self.runner_len_cyl.is_empty() && self.runner_len_cyl.len() != units {
             return Err(format!("runner_len_cyl needs {units} entries"));
+        }
+        if !self.secondary_len_scale.is_empty()
+            && (self.secondary_len_scale.len() != self.groups.len()
+                || self.secondary_len_scale.iter().any(|&x| !x.is_finite() || x <= 0.0 || x > 4.0))
+        {
+            return Err("secondary_len_scale needs one positive multiplier up to 4 per exhaust group".into());
         }
         let mut seen = vec![false; units];
         for g in &self.groups {

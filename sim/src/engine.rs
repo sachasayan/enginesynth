@@ -1145,7 +1145,7 @@ impl System {
                     let mv = vols.len();
                     vols.push(Volume::new(&format!("turbine_in{tg}"), spec.collector_vol + t.volute_vol, 800.0));
                     for &g in &grs {
-                        let mut p = Pipe::new(&format!("secondary{}", g + 1), "secondary", &[sec(spec.secondary_len, spec.secondary_d, spec.secondary_d, fe)], q.dx("secondary"), End::Volume(collectors[g]), End::Volume(mv), 800.0, 750.0);
+                        let mut p = Pipe::new(&format!("secondary{}", g + 1), "secondary", &[sec(spec.secondary_length(g), spec.secondary_d, spec.secondary_d, fe)], q.dx("secondary"), End::Volume(collectors[g]), End::Volume(mv), 800.0, 750.0);
                         p.group = g as i32;
                         pipes.push(p);
                     }
@@ -1175,7 +1175,7 @@ impl System {
             // no shared exhaust
         } else if spec.merge == "none" {
             for g in 0..ng {
-                let mut p = Pipe::new(&format!("outlet{}", g + 1), "outlet", &outlet_secs(spec.secondary_len, spec.secondary_d), q.dx("outlet"), End::Volume(collectors[g]), End::Ambient, 600.0, 560.0);
+                let mut p = Pipe::new(&format!("outlet{}", g + 1), "outlet", &outlet_secs(spec.secondary_length(g), spec.secondary_d), q.dx("outlet"), End::Volume(collectors[g]), End::Ambient, 600.0, 560.0);
                 p.group = g as i32;
                 pipes.push(p);
                 let pan = if ng == 1 { 0.5 } else { 0.15 + 0.7 * g as f64 / (ng - 1) as f64 };
@@ -1185,7 +1185,7 @@ impl System {
             let mv = vols.len();
             vols.push(Volume::new("merge", spec.collector_vol * 2.0, 700.0));
             for g in 0..ng {
-                let mut p = Pipe::new(&format!("secondary{}", g + 1), "secondary", &[sec(spec.secondary_len, spec.secondary_d, spec.secondary_d, fe)], q.dx("secondary"), End::Volume(collectors[g]), End::Volume(mv), 700.0, 680.0);
+                let mut p = Pipe::new(&format!("secondary{}", g + 1), "secondary", &[sec(spec.secondary_length(g), spec.secondary_d, spec.secondary_d, fe)], q.dx("secondary"), End::Volume(collectors[g]), End::Volume(mv), 700.0, 680.0);
                 p.group = g as i32;
                 pipes.push(p);
             }
@@ -2324,6 +2324,11 @@ impl System {
                     if let Some((w, d, area)) = jet {
                         sig += jet_noise(s, w, d, area, fs);
                     }
+                }
+                // The vent sits inside the engine bay. Estimate 8 dB of
+                // shielding for both its pressure pulse and its turbulent jet.
+                if s.jet {
+                    sig *= 0.4;
                 }
                 out[2] += sig;
             }

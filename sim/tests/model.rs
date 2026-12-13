@@ -360,3 +360,23 @@ fn progressive_clutch_uses_pedal_and_load_without_creeping_at_idle() {
         assert!(matches!(&s.mode, Mode::Drive(d) if d.locked && d.v > 3.));
     }
 }
+
+#[test]
+fn secondary_paths_follow_workshop_length_and_validate_groups() {
+    let mut s = spec::preset("porsche_911_77_rs").unwrap();
+    s.secondary_len *= 1.1;
+    let engine = System::build(&s, &quality(LIGHT), 71);
+    let branches: Vec<_> = engine.pipes.iter().filter(|p| p.kind == "secondary").collect();
+    assert_eq!(branches.len(), 2);
+    assert_eq!(engine.pipes.iter().filter(|p| p.kind == "outlet").count(), 1);
+    assert!(branches[0].len < branches[1].len);
+    for (g, pipe) in branches.iter().enumerate() {
+        assert!((pipe.len - s.secondary_len * s.secondary_len_scale[g]).abs() < 1e-9);
+    }
+    s.secondary_len_scale.clear();
+    assert_eq!(s.secondary_length(1), s.secondary_len);
+    for invalid in [vec![1.0], vec![0.0, 1.0], vec![1.0, f64::NAN]] {
+        s.secondary_len_scale = invalid;
+        assert!(s.clone().finish().is_err());
+    }
+}

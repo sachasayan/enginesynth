@@ -50,6 +50,7 @@
       "wg_span_bar": 0.42,
       "scroll": "single",
       "bov": "vent",
+      "bov_d": 0.0165,
       "whistle": 1,
       "surge_ratio": 2.5,
       "choke_ratio": 1.65,
@@ -124,5 +125,5 @@
       "what": "Haynes 205 manual chapter 2B lists XU-family ignition sequence and numbering. This is family evidence only."
     }
   ],
-  "notes": "The XU family firing order is assumed for the XU8T. The anniversary dossier places peak torque at 5000 rpm, while 205d lists 5500. The quoted 2.5 bar is treated as gauge pressure. The homologated compressor and turbine sizes and seven plus seven blades are used. Estimated rod length, valve sizes, compressor map, rotor inertia, turbine area, wastegate and control, vent on lift, shaft whistle, charge pipes and intercooler. No works anti-lag strategy is simulated. Estimated throughout unless documented in the research record: idle and rev limit, cam timing and lift, throttle and induction geometry, runner and exhaust dimensions, collector and silencer geometry, rotational inertia, friction, heat release and burn duration. Gas flow and radiation use the standard simulator approximations."
+  "notes": "The XU family firing order is assumed for the XU8T. The anniversary dossier places peak torque at 5000 rpm, while 205d lists 5500. The quoted 2.5 bar is treated as gauge pressure. The homologated compressor and turbine sizes and seven plus seven blades are used. Estimated rod length, valve sizes, compressor map, rotor inertia, turbine area, wastegate and control, vent on lift (estimated 16.5 mm effective opening for partial relief), shaft whistle, charge pipes and intercooler. No works anti-lag strategy is simulated. Estimated throughout unless documented in the research record: idle and rev limit, cam timing and lift, throttle and induction geometry, runner and exhaust dimensions, collector and silencer geometry, rotational inertia, friction, heat release and burn duration. Gas flow and radiation use the standard simulator approximations."
 }

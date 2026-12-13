@@ -68,7 +68,13 @@
       5
     ]
   ],
-  "merge": "x",
+  "merge": "y",
+  "secondary_len": 0.60,
+  "secondary_len_scale": [1.0, 2.0],
+  "secondary_d": 0.068,
+  "mid_d": 0.076,
+  "muffler_d": 0.110,
+  "tail_d": 0.070,
   "itb": true,
   "throttle_d": 0.044,
   "in_valve_d": 0.049,
@@ -96,6 +102,14 @@
   "heat_q": 2600000,
   "sources": [
     {
+      "url": "https://rmsothebys.com/auctions/ml25/lots/r0009-1974-porsche-911-carrera-rs-30/",
+      "what": "Road-legal exhaust on the RS. No internal dimensions given."
+    },
+    {
+      "url": "https://www.rsworkshop.ch/downloaded/pet-porsche/Porsche_Dansk_catalogue_uk.pdf#page=48",
+      "what": "Period 911 family two-inlet, single-outlet silencer analogue. Not RS-specific."
+    },
+    {
       "url": "https://www.ultimatecarpage.com/spec/2379/Porsche-911-Carrera-RS-3.0.html",
       "what": "Ultimatecarpage specifications for the 1974 RS 3.0, including weight, performance and transmission."
     },
@@ -108,5 +122,5 @@
       "what": "Chassis and engine type register identifying the 1974 Carrera 3.0 RS as 911/77."
     }
   ],
-  "notes": "RS homologation car, excluding the RSR. The power reference follows Ultimatecarpage’s kW figure. The register also lists 230 HP. Estimated rod length, valve sizes, individual throttles, equal-length three-into-one pipes per bank and a shared silencer represented by a cross-merge. Cooling fan noise is not separately modelled. Estimated throughout unless documented in the research record: idle and rev limit, cam timing and lift, throttle and induction geometry, runner and exhaust dimensions, collector and silencer geometry, rotational inertia, friction, heat release and burn duration. Gas flow and radiation use the standard simulator approximations."
+  "notes": "RS homologation car, excluding the RSR. The power reference follows Ultimatecarpage’s kW figure. The register also lists 230 HP. Estimated rod length, valve sizes, individual throttles, equal-length three-into-one pipes per bank and a shared single-outlet silencer. Estimated 0.60 and 1.20 m effective paths include routing inside the silencer before the common expansion section. The lengths and bores are acoustic estimates selected by dyno comparison, not measured factory dimensions. Cooling fan noise is not separately modelled. Estimated throughout unless documented in the research record: idle and rev limit, cam timing and lift, throttle and induction geometry, runner and exhaust dimensions, collector and silencer geometry, rotational inertia, friction, heat release and burn duration. Gas flow and radiation use the standard simulator approximations."
 }

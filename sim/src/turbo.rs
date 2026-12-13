@@ -118,6 +118,7 @@ pub struct Turbo {
     wh_phase: [f64; 3],
     wh_rng: Rng,
     wh_lp: f64,
+    wh_slow: f64,
     // last step, for telemetry and checks
     pub pr_c: f64,
     pub phi: f64,
@@ -306,32 +307,40 @@ impl Turbo {
             ic.q_out += q;
         }
 
-        // ---- whistle stand-in (not physics): blade-pass partials of the simulated shaft speed,
-        // radiated as sound from the turbo (pascals at 1 m, added to the intake stem). An earlier
-        // version injected it as flow into the compressor inlet volume; the airbox's compliance
-        // took it 80 to 90 dB under the exhaust at 10 kHz, inaudible at any sane gain.
+        // Acoustic proxy only. Follow the shaft through flow reversals, but fade
+        // blade loading to zero as forward flow collapses. No free-running flutter LFO.
         self.wh_q = 0.0;
-        if self.whistle > 0.0 && self.omega > 100.0 && m1 > 0.0 {
+        if self.whistle > 0.0 && self.omega > 100.0 {
             let f_rot = self.omega / (2.0 * PI);
-            // loudness grows with pressure rise and tip speed, and near surge (tip-clearance flow)
-            let near_surge = (1.0 - self.surge_margin / 0.3).clamp(0.0, 1.0);
-            // 1 Pa at 1 m for gain 1 at a pressure ratio of 2 and 400 m/s tip speed (a reference
-            // level set by ear)
             let tip = u2 / 400.0;
-            let amp = self.whistle * 1.0 * (self.pr_c - 1.0).max(0.0) * tip * tip * (1.0 + near_surge);
+            let load = (self.pr_c - 1.0).max(0.0) * tip * tip;
+            let forward = (phi / self.surge_phi()).clamp(0.0, 1.0);
             let freqs = [self.blades * f_rot, (self.blades + self.splitters) * f_rot, 2.0 * (self.blades + self.splitters) * f_rot];
             let gains = [1.0, 0.6, 0.25];
-            let mut q = 0.0;
+            let mut tone = 0.0;
             for i in 0..3 {
-                self.wh_phase[i] = (self.wh_phase[i] + 2.0 * PI * freqs[i] * dt) % (2.0 * PI);
-                if freqs[i] < self.f_max {
-                    q += gains[i] * self.wh_phase[i].sin();
+                let f = freqs[i];
+                self.wh_phase[i] = (self.wh_phase[i] + 2.0 * PI * f * dt) % (2.0 * PI);
+                if f < self.f_max {
+                    // Estimated housing attenuation and a smooth upper band edge.
+                    let edge = ((self.f_max - f) / 2000.0).min(1.0);
+                    tone += gains[i] * self.wh_phase[i].sin() * edge / (1.0 + (f / 6500.0).powi(2));
                 }
             }
-            // a breath of band noise near surge (tip-clearance "whoosh")
-            self.wh_lp += 0.2 * (self.wh_rng.noise() - self.wh_lp);
-            q += 0.5 * near_surge * self.wh_lp;
-            self.wh_q = amp * q;
+            // Turbulent broadband component scales with throughflow and pressure
+            // drop. During surge the actual reverse jet sets the burst envelope.
+            // Both corner frequencies and RMS stay comparable across solver rates.
+            let a = 1.0 - (-2.0 * PI * 3200.0 * dt).exp();
+            let b = 1.0 - (-2.0 * PI * 550.0 * dt).exp();
+            self.wh_lp += a * (self.wh_rng.noise() - self.wh_lp);
+            self.wh_slow += b * (self.wh_lp - self.wh_slow);
+            let air = (self.wh_lp - self.wh_slow) * ((2.0 - a) / a).sqrt();
+            let reverse = (-phi / self.surge_phi()).clamp(0.0, 1.0);
+            let back_pressure = ((pd - pu) / pu).max(0.0);
+            // Estimated Pa at 1 m. The surge term follows the real pressure
+            // difference even when the reverse branch of the map is unloaded.
+            self.wh_q = self.whistle * (load * forward * (0.42 * tone + 0.035 * air)
+                + 0.85 * reverse * back_pressure * air);
         }
 
         // ---- shaft: kinetic energy in, out and lost in the bearings
@@ -394,6 +403,7 @@ impl Turbo {
             wh_phase: [0.0; 3],
             wh_rng: Self::new_whistle_rng(seed),
             wh_lp: 0.0,
+            wh_slow: 0.0,
             pr_c: 1.0,
             phi: 0.0,
             surge_margin: 0.0,
