@@ -43,12 +43,63 @@ impl PortNoise {
         let intensity = 0.045 * u / (u + 0.05 * speed_of_sound);
         mdot * (1.0 + (intensity * self.state).clamp(-0.25, 0.25))
     }
+    /// Modulate intake orifice flow with gentler port turbulence so intake
+    /// stems carry realistic aerodynamic texture without altering mean fill.
+    #[inline]
+    pub fn intake_flow(&mut self, mdot: f64, cda: f64, p: f64, t: f64, dt: f64) -> f64 {
+        if mdot <= 0.0 || cda <= 0.0 {
+            return 0.0;
+        }
+        let rt = R_GAS * t;
+        let u = mdot * rt / (p * cda);
+        let diameter = (4.0 * cda / PI).sqrt();
+        let speed_of_sound = (GAMMA * rt).sqrt();
+        let fc = (0.22 * u / diameter).min(6000.0);
+        let h = PI * fc * dt;
+        self.state += (2.0 / (1.0 + h)) * (h.sqrt() * self.rng.noise() - h * self.state);
+        let intensity = 0.032 * u / (u + 0.06 * speed_of_sound);
+        mdot * (1.0 + (intensity * self.state).clamp(-0.20, 0.20))
+    }
 }
 
 /// High-frequency amplitude loss in the reference lined chamber.
-pub const MUFFLER_ABSORB: f64 = 0.2;
+/// Balances damping of resonant 1D standing waves while preserving sharp
+/// exhaust upper harmonics and blowdown kurtosis.
+pub const MUFFLER_ABSORB: f64 = 0.28;
 /// Packing corner frequency (Hz).
-pub const MUFFLER_ABSORB_HZ: f64 = 600.0;
+pub const MUFFLER_ABSORB_HZ: f64 = 520.0;
+
+/// Unconditionally stable TPT state-variable filter shared across acoustic
+/// turbulence, turbo/blower resonance, and mechanical modal synthesis.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Svf {
+    pub ic1: f64,
+    pub ic2: f64,
+}
+
+impl Svf {
+    /// Bandpass output with unit peak gain at the center frequency.
+    #[inline]
+    pub fn bp(&mut self, x: f64, g: f64, k: f64) -> f64 {
+        let v1 = (self.ic1 + g * (x - self.ic2)) / (1.0 + g * (g + k));
+        let v2 = self.ic2 + g * v1;
+        self.ic1 = 2.0 * v1 - self.ic1;
+        self.ic2 = 2.0 * v2 - self.ic2;
+        k * v1
+    }
+}
+
+/// Rate-invariant bandpass white-noise helper: drives an SVF with unit-variance
+/// noise and normalizes output RMS to ~1 across arbitrary step sizes `dt`.
+#[inline]
+pub(crate) fn band_noise(svf: &mut Svf, rng: &mut Rng, fc: f64, q: f64, fs: f64) -> f64 {
+    let fc = fc.clamp(40.0, 0.42 * fs);
+    let g = (PI * fc / fs).tan();
+    let k = 1.0 / q.max(0.25);
+    let y = svf.bp(rng.noise(), g, k);
+    let norm = (PI * fc * k / fs).sqrt().max(1e-6);
+    y / norm
+}
 
 fn setting(key: &str, default: f64) -> f64 {
     std::env::var(key)

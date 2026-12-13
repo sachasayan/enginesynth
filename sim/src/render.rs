@@ -1,6 +1,6 @@
 //! Offline scene playback, microphone stems, monitoring mix and telemetry.
 use crate::spec_with_overrides;
-use engsim::audio::{self, Decim, Level, RATE};
+use engsim::audio::{self, AcousticMix, Decim, Level, RATE};
 use engsim::engine::{Drive, Limiter, Mode, System};
 use engsim::{telemetry, try_quality};
 use serde::Deserialize;
@@ -98,7 +98,7 @@ fn default_seed() -> u64 {
     0x9E3779B97F4A7C15
 }
 fn default_compress() -> f64 {
-    0.5
+    0.30
 }
 fn default_one() -> f64 {
     1.0
@@ -243,7 +243,7 @@ fn master(mix: &mut [f32], compress: f64, mut level: Level) -> f32 {
         let u = distance.min(fade) as f32 / fade as f32;
         let window = u * u * (3.0 - 2.0 * u);
         for x in s {
-            *x = (*x * gain).tanh() * 0.97 * window;
+            *x = audio::soft_limit((*x * gain) as f64) as f32 * window;
             peak = peak.max(x.abs());
         }
     }
@@ -283,9 +283,10 @@ pub fn run(scene_path: &str, out_dir: &str) -> Result<(), Box<dyn std::error::Er
     sys.throttle_cmd = interp(&sc.throttle, 0.0).max(0.06);
     let mut filters = std::array::from_fn(|_| Decim::new(k));
     let mut level = Level::default();
-    // Use the last quarter-second of existing warmup for both the FIR history
-    // and the linked RMS detector. End exactly on a decimation boundary even
-    // if the requested warmup is not a whole number of output frames.
+    let mut ac_mix = AcousticMix::default();
+    // Use the last quarter-second of existing warmup for both the FIR history,
+    // the spatial acoustic stage, and the linked RMS detector. End exactly on
+    // a decimation boundary even if the requested warmup is not a whole number of output frames.
     let warmup = (sc.warmup * q.rate).round() as usize;
     let prime = (warmup / k).min(RATE as usize / 4) * k;
     for _ in 0..warmup - prime {
@@ -294,7 +295,8 @@ pub fn run(scene_path: &str, out_dir: &str) -> Result<(), Box<dyn std::error::Er
     for _ in 0..prime {
         if let Some(frame) = decimate(&mut filters, sys.advance()) {
             let [l, r] = sc.stereo(frame);
-            level.rms(l as f64, r as f64);
+            let [ml, mr] = ac_mix.process(l as f64, r as f64);
+            level.rms(ml, mr);
         }
     }
     sys.mode = match sc.mode.as_str() {
@@ -360,7 +362,9 @@ pub fn run(scene_path: &str, out_dir: &str) -> Result<(), Box<dyn std::error::Er
         let o = sys.advance();
         tq_acc += sys.torque;
         if let Some(stems) = decimate(&mut filters, o) {
-            let stereo = sc.stereo(stems);
+            let raw_stereo = sc.stereo(stems);
+            let [ml, mr] = ac_mix.process(raw_stereo[0] as f64, raw_stereo[1] as f64);
+            let stereo = [ml as f32, mr as f32];
             if !stems.iter().chain(&stereo).all(|v| v.is_finite()) {
                 return Err(format!("non-finite audio at {t:.6} s").into());
             }

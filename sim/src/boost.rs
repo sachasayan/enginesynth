@@ -20,6 +20,7 @@
 //! (an orifice from D to U opened by manifold vacuum) and an intercooler (an orifice with a pressure
 //! loss and a set effectiveness) complete the installation. See docs/physics.md, "Superchargers".
 
+use crate::acoustics::{band_noise, Svf};
 use crate::engine::Volume;
 use crate::gas::*;
 use std::f64::consts::PI;
@@ -107,6 +108,19 @@ pub struct Blower {
     pub drag: f64,
     pub bypass: Option<Bypass>,
     pub ic: Option<Intercooler>,
+    pub kind_screw: bool,
+    // Casing structural radiation + aero hiss (radiated directly from the blower housing)
+    pub case_q: f64,
+    q_out_lp: f64,
+    q_out_prev: f64,
+    case_hp: f64,
+    case_modes: [Svf; 4],
+    aero_svf: Svf,
+    bypass_svf: Svf,
+    gear_svf: Svf,
+    belt_svf: Svf,
+    case_jitter: f64,
+    ac_rng: Rng,
     // last step
     pub power: f64,
     pub mdot_leak: f64,
@@ -242,6 +256,18 @@ impl Blower {
             drag: g.drag,
             bypass: None,
             ic: None,
+            kind_screw: g.kind_screw,
+            case_q: 0.0,
+            q_out_lp: 0.0,
+            q_out_prev: 0.0,
+            case_hp: 0.0,
+            case_modes: [Svf::default(); 4],
+            aero_svf: Svf::default(),
+            bypass_svf: Svf::default(),
+            gear_svf: Svf::default(),
+            belt_svf: Svf::default(),
+            case_jitter: 0.0,
+            ac_rng: Rng::stream(0x5C00_B10E_CAFE, n),
             power: 0.0,
             mdot_leak: 0.0,
             m_in: 0.0,
@@ -257,6 +283,10 @@ impl Blower {
             b.pockets[j] = Pocket { m, e: m * CV * T_ATM, v };
         }
         b
+    }
+
+    pub fn set_seed(&mut self, seed: u64) {
+        self.ac_rng = Rng::stream(seed ^ 0x5C00_B10E_CAFE, self.offs.len());
     }
 
     pub fn pockets_per_rev(&self) -> usize {
@@ -281,10 +311,17 @@ impl Blower {
     }
 
     /// Open fraction of the inlet and outlet ports at pocket angle phi.
+    /// The discharge port uncovers asymmetrically (steeper initial lead-edge opening)
+    /// so backflow creates realistic harmonic content instead of a pure cosine.
     #[inline]
     pub fn ports_at(&self, phi: f64) -> (f64, f64) {
         let a_in = if phi < self.i_close { smooth(phi / self.in_ramp) * (1.0 - smooth((phi - self.f_end) / (self.i_close - self.f_end))) } else { 0.0 };
-        let a_out = if phi > self.o_start { smooth((phi - self.o_start) / self.ramp) } else { 0.0 };
+        let a_out = if phi > self.o_start {
+            let x = ((phi - self.o_start) / self.ramp).clamp(0.0, 1.0);
+            smooth(x.sqrt())
+        } else {
+            0.0
+        };
         (a_in, a_out)
     }
 
@@ -296,6 +333,10 @@ impl Blower {
         let dpsi = self.ratio * dth;
         let (u, d) = (self.u, self.d);
         let mut w_gas = 0.0;
+        let mut q_out_flow = 0.0;
+        let mut backflow_jet = 0.0;
+        let mut backflow_mass = 0.0;
+        let rho_d = vols[d].rho().max(0.1);
         for j in 0..self.pockets.len() {
             let phi0 = (psi0 + self.offs[j]).rem_euclid(TAU);
             let phim = (phi0 + 0.5 * dpsi).rem_euclid(TAU);
@@ -308,8 +349,18 @@ impl Blower {
                 self.m_in += dm;
             }
             if fo > 0.0 {
-                let dm = exchange(pk, &mut vols[d], PORT_CD * self.a_port * fo, dt);
+                let cda = PORT_CD * self.a_port * fo;
+                let dm = exchange(pk, &mut vols[d], cda, dt);
                 self.m_out -= dm;
+                // dm > 0 means outlet gas rushed BACK into the pocket (primary whine impulse)
+                q_out_flow += -dm / (rho_d * dt);
+                if dm > 0.0 && cda > 1e-9 {
+                    backflow_mass += dm / dt;
+                    let v_jet = (dm / (rho_d * cda * dt)).min(340.0);
+                    if v_jet > backflow_jet {
+                        backflow_jet = v_jet;
+                    }
+                }
             }
             // the rotors change the pocket's volume: adiabatic work on its gas
             let e0 = pk.e;
@@ -327,11 +378,13 @@ impl Blower {
         let (ml, _) = orifice_between(vols, d, u, self.a_leak, dt, None);
         self.mdot_leak = ml;
         self.m_leak += ml * dt;
+        let mut bp_mdot = 0.0;
         if let Some(bp) = self.bypass.as_mut() {
             let ps = vols[bp.sense].p();
             let target = ((bp.p_shut - ps) / (bp.p_shut - bp.p_open)).clamp(0.0, 1.0);
             bp.x += (target - bp.x) * (dt / bp.tau).min(1.0);
             bp.mdot = if bp.x > 1e-4 { orifice_between(vols, d, u, PORT_CD * bp.area * bp.x, dt, None).0 } else { 0.0 };
+            bp_mdot = bp.mdot;
         }
         if let Some(ic) = self.ic.as_mut() {
             let (m, q) = orifice_between(vols, ic.from, ic.to, ic.area, dt, Some((ic.eff, ic.t_cool)));
@@ -343,6 +396,79 @@ impl Blower {
         self.w_crank += w_crank;
         self.revs += dpsi / TAU;
         self.power = w_crank / dt;
+
+        // ---- Supercharger casing structural radiation + aerodynamic turbulence (Pa at 1 m)
+        // Discharge-port backflow pulses vibrate the aluminum blower housing and plenum lid,
+        // radiating bright metallic harmonics directly (unlike the snorkel path, which is
+        // heavily low-passed by the airbox).
+        let fs = 1.0 / dt;
+        let a_pre = 1.0 - (-TAU * 9000.0 * dt).exp();
+        self.q_out_lp += a_pre * (q_out_flow - self.q_out_lp);
+        let dq_out = (self.q_out_lp - self.q_out_prev) * fs;
+        self.q_out_prev = self.q_out_lp;
+
+        let p_in = vols[u].p();
+        let p_out = vols[d].p();
+        let dp_bar = ((p_out - p_in) / 1e5).max(0.0);
+        // Scale housing radiation with pressure rise across the blower so it naturally
+        // vanishes when bypassed at idle/cruise and surges under load.
+        let load_env = (dp_bar / (dp_bar + 0.18)).clamp(0.0, 1.0);
+        let raw_drive = RHO_ATM * dq_out / (4.0 * PI);
+        // Mild asymmetric saturation enriches 2x/3x/4x metallic scream harmonics on sharp port snaps.
+        let shaped = raw_drive / (1.0 + 0.045 * raw_drive.abs())
+            + 0.18 * raw_drive * raw_drive.abs() / (1.0 + 0.08 * raw_drive * raw_drive);
+        let a_hp = 1.0 - (-TAU * 650.0 * dt).exp();
+        self.case_hp += a_hp * (shaped - self.case_hp);
+        let hp_drive = shaped - self.case_hp;
+
+        // 4-mode cast-aluminum supercharger housing / plenum structural response
+        let modes: [(f64, f64, f64); 4] = if self.kind_screw {
+            [(1450.0, 2.2, 0.75), (2700.0, 2.8, 1.25), (4350.0, 3.0, 1.05), (6400.0, 2.4, 0.55)]
+        } else {
+            [(1250.0, 2.1, 0.90), (2450.0, 2.7, 1.15), (3900.0, 3.0, 0.85), (5800.0, 2.4, 0.45)]
+        };
+        let mut housing = 0.0;
+        for (i, &(fc, q, gain)) in modes.iter().enumerate() {
+            let g = (PI * fc.min(0.42 * fs) / fs).tan();
+            housing += gain * self.case_modes[i].bp(hp_drive, g, 1.0 / q);
+        }
+        let rad_scale = if self.kind_screw { 0.105 } else { 0.082 };
+        // Mild turbulent flow & rotor-clearance jitter keeps the cast-aluminum casing scream organic
+        let a_cj = 1.0 - (-TAU * 160.0 * dt).exp();
+        self.case_jitter += a_cj * (self.ac_rng.noise() - self.case_jitter);
+        let cj = (self.case_jitter * ((2.0 - a_cj) / a_cj).sqrt().min(10.0) * 0.14).clamp(-0.35, 0.35);
+        let housing_pa = rad_scale * load_env * (1.0 + cj) * housing;
+
+        // Lobe-pass-modulated aerodynamic hiss from port backflow and rotor-tip leakage
+        let leak_v = (ml.abs() / (rho_d * self.a_leak.max(1e-7))).min(340.0);
+        let v_aero = backflow_jet.max(0.7 * leak_v);
+        let fc_aero = (1500.0 + 16.0 * v_aero).clamp(1500.0, 6800.0);
+        let aero_n = band_noise(&mut self.aero_svf, &mut self.ac_rng, fc_aero, 0.95, fs);
+        let pulse_mod = 0.40 + 0.60 * (backflow_mass * 8.0).clamp(0.0, 1.0);
+        let aero_pa = 0.30 * load_env * (v_aero / 160.0).powi(2).min(2.2) * pulse_mod * aero_n;
+
+        // Bypass-valve turbulent recirculation hiss on part-throttle and lift-off
+        let bp_pa = if bp_mdot.abs() > 1e-4 {
+            let bp_n = band_noise(&mut self.bypass_svf, &mut self.ac_rng, 2300.0, 1.05, fs);
+            0.20 * (bp_mdot.abs() * 12.0).min(1.5) * bp_n
+        } else {
+            0.0
+        };
+
+        // Resonant-noise synchronizing timing-gear mesh & ribbed drive-belt whir (no raw sine oscillators)
+        let f_rotor = (dpsi.abs() / dt) / TAU;
+        let f_gear = if self.kind_screw { 3.0 } else { 2.0 } * self.offs.len() as f64 * f_rotor;
+        let torque_env = (self.power.abs() / 28_000.0).clamp(0.0, 1.3).sqrt();
+        let gear_pa = if f_gear > 350.0 && f_gear < 0.42 * fs && load_env > 0.02 {
+            let roll = 1.0 / (1.0 + (f_gear / 5800.0).powi(2));
+            let g_n = band_noise(&mut self.gear_svf, &mut self.ac_rng, f_gear, 11.0, fs);
+            let b_n = band_noise(&mut self.belt_svf, &mut self.ac_rng, (850.0 + 2.2 * f_rotor).clamp(800.0, 3800.0), 1.4, fs);
+            load_env * torque_env * (0.085 * roll * g_n + 0.055 * b_n)
+        } else {
+            0.0
+        };
+
+        self.case_q = housing_pa + aero_pa + bp_pa + gear_pa;
         w_crank
     }
 

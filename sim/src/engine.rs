@@ -1,6 +1,6 @@
 //! The whole engine: cylinders, valves, volumes, pipes, crank dynamics and the microphones.
 
-use crate::acoustics::PortNoise;
+use crate::acoustics::{band_noise, PortNoise, Svf};
 use crate::boost::*;
 use crate::gas::*;
 use crate::prof::{self, cat, cnt};
@@ -224,8 +224,15 @@ pub struct Cylinder {
     pub in_pipe: usize,
     pub in_port: Option<usize>,
     pub ex_pipe: usize,
+    intake_noise: PortNoise,
     exhaust_noise: PortNoise,
     burn_rng: Rng,
+    /// deterministic small per-cylinder charge/flow balance trim (zero-mean across cylinders)
+    cyl_trim: f64,
+    /// deterministic small per-cylinder spark phasing trim in degrees (zero-mean across cylinders)
+    spark_trim_deg: f64,
+    lift_in_prev: f64,
+    lift_ex_prev: f64,
     // valve events in cycle angle (radians, 0 = firing TDC)
     ivo: f64,
     ivc: f64,
@@ -247,6 +254,7 @@ pub struct Cylinder {
     burning: bool,
     q_tot: f64,
     burn_dur: f64,
+    burn_exp: f64,
     burn_ang: f64,
     spark: f64,
     xb_prev: f64,
@@ -421,9 +429,23 @@ pub struct Source {
     /// an intake-side opening that also radiates jet noise (a blow-off valve's vent)
     pub jet: bool,
     q_prev: f64,
+    /// Flanagan radiation-inductance low-pass state for ITB orifice mouths (Hz > 0 enables it)
+    rad_lp: f64,
+    itb_fc: f64,
     jet_rng: Rng,
     ic1: f64,
     ic2: f64,
+    dipole_mid: Svf,
+    dipole_hi: Svf,
+    /// Cyclostationary blowdown exhaust rasp & turbulent thermal-slug phase-jitter state (stem == 0)
+    pulse_env: f64,
+    rasp_lo: Svf,
+    rasp_mid: Svf,
+    rasp_hi: Svf,
+    jitter_lp: f64,
+    dc_lp: f64,
+    delay_buf: Vec<f64>,
+    delay_pos: usize,
     /// Recent history of this opening's sound (pascals at 1 m), newest last, at SOUND_RATE.
     /// The picture draws the wave it sends out: pressure at distance r is hist(now - r/c) / r.
     pub hist: Vec<f32>,
@@ -436,22 +458,6 @@ pub struct Source {
 /// (128 samples at 12 kHz is 10.7 ms, which is 3.7 m of travel at the speed of sound).
 pub const SOUND_RATE: f64 = 12_000.0;
 pub const SOUND_SAMPLES: usize = 128;
-
-#[derive(Clone, Copy, Default)]
-struct Svf {
-    ic1: f64,
-    ic2: f64,
-}
-impl Svf {
-    #[inline]
-    fn bp(&mut self, x: f64, g: f64, k: f64) -> f64 {
-        let v1 = (self.ic1 + g * (x - self.ic2)) / (1.0 + g * (g + k));
-        let v2 = self.ic2 + g * v1;
-        self.ic1 = 2.0 * v1 - self.ic1;
-        self.ic2 = 2.0 * v2 - self.ic2;
-        k * v1
-    }
-}
 
 pub struct Drive {
     pub mass: f64,
@@ -756,7 +762,24 @@ pub struct System {
     rpm_prev: f64,
     rpm_rate: f64,
     cfl: f64,
-    block: [Svf; 3],
+    block: [Svf; 5],
+    dp_dt_lp: f64,
+    cav_lo_svf: Svf,
+    cav_mid_svf: Svf,
+    cav_hi_svf: Svf,
+    valve_svf: Svf,
+    valve_hi_svf: Svf,
+    mech_svf: Svf,
+    fan_svf: Svf,
+    fan_phase: f64,
+    mech_rng: Rng,
+    air_cooled: bool,
+    /// Pre-turbine / exhaust-header thin-wall metallic radiation state
+    coll_p_prev: Vec<f64>,
+    hdr_modes: [Svf; 3],
+    hdr_rasp_svf: Svf,
+    hdr_env: f64,
+    hdr_rng: Rng,
     pub stats: Stats,
     pub plenum: Option<usize>,
     pub collectors: Vec<usize>,
@@ -787,7 +810,7 @@ pub struct System {
     /// were computed from and recomputed when it changes (so results are the same as computing
     /// them every step): block-mode filter gains
     /// (sample rate, gains), throttle shaping (command, command^1.6).
-    block_cache: (f64, [f64; 3]),
+    block_cache: (f64, [f64; 5]),
     thr_cache: (f64, f64),
     /// forced induction: blowers driven from the crank (empty for naturally aspirated engines)
     pub machines: Vec<Blower>,
@@ -858,7 +881,13 @@ impl System {
                 SrcKind::Orifice(i) => 3 * i + 2,
             };
             Source {
-                kind, stem, pan, dist, jet: false, q_prev: 0.0, ic1: 0.0, ic2: 0.0,
+                kind, stem, pan, dist, jet: false, q_prev: 0.0, rad_lp: 0.0, itb_fc: 0.0, ic1: 0.0, ic2: 0.0,
+                dipole_mid: Svf::default(), dipole_hi: Svf::default(),
+                pulse_env: 0.0,
+                rasp_lo: Svf::default(), rasp_mid: Svf::default(), rasp_hi: Svf::default(),
+                jitter_lp: 0.0, dc_lp: 0.0,
+                delay_buf: if stem == 0 { vec![0.0; 256] } else { Vec::new() },
+                delay_pos: 0,
                 jet_rng: Rng::stream(seed ^ 0x4a45_5421, id),
                 hist: vec![0.0; SOUND_SAMPLES], hist_pos: 0, hist_acc: 0.0, hist_n: 0,
             }
@@ -1031,6 +1060,7 @@ impl System {
                     drag: b.drag,
                 },
             );
+            bl.set_seed(seed);
             if let Some(bp) = &b.bypass {
                 bl.bypass = Some(Bypass { area: PI / 4.0 * bp.d * bp.d, p_open: P_ATM + 1e3 * bp.open_kpa, p_shut: P_ATM + 1e3 * bp.shut_kpa, tau: bp.tau, sense: pl, x: 1.0, mdot: 0.0 });
             }
@@ -1047,11 +1077,16 @@ impl System {
             }
         } else if spec.itb {
             let a_run = PI / 4.0 * spec.runner_d * spec.runner_d;
+            // Flanagan open-end radiation inductance corner for a throttle trumpet mouth
+            let itb_fc = (16.0 * C_ATM / (3.0 * PI * PI * spec.runner_d.max(0.02))).clamp(1200.0, 3800.0);
             for i in 0..nu {
                 let vi = vols.len();
                 vols.push(Volume::new(&format!("tb{}", i + 1), 0.25 * spec.disp_cyl(), T_ATM));
                 orifs.push(Orifice { a: VRef::Ambient, b: VRef::Vol(vi), area: a_run, throttle: true, mdot: 0.0 });
-                sources.push(src(SrcKind::Orifice(orifs.len() - 1), 1, 0.5, 1.0));
+                // Velocity stacks sit under hood/air-scoop shielding rather than 1 m free-field on-axis.
+                let mut sr = src(SrcKind::Orifice(orifs.len() - 1), 1, 0.5, 2.4);
+                sr.itb_fc = itb_fc;
+                sources.push(sr);
                 let (rl, rend) = runner_end(&mut vols, &mut in_port, i);
                 let mut p = Pipe::new(&format!("runner{}", i + 1), "runner", &[sec(rl, spec.runner_d * 1.15, spec.runner_d, fi)], q.dx("runner"), End::Volume(vi), rend, T_ATM, 310.0);
                 p.cyl = i as i32;
@@ -1215,6 +1250,27 @@ impl System {
         };
         let ev_sets = [ev_of(false), ev_of(true)];
         let mut cyls = Vec::new();
+        // Zero-mean deterministic per-cylinder balance (±1.6%) and spark phasing (±0.65 deg) trims
+        // so identical-length cylinders carry organic firing variation without shifting mean power.
+        let mut trims = vec![0.0; n];
+        let mut spark_trims = vec![0.0; n];
+        if n > 1 {
+            let mut tr_rng = Rng::stream(seed ^ 0x4359_4C54, n);
+            let mut sum = 0.0;
+            let mut ssum = 0.0;
+            for i in 0..n {
+                trims[i] = 0.016 * (2.0 * tr_rng.uniform() - 1.0);
+                spark_trims[i] = 0.65 * (2.0 * tr_rng.uniform() - 1.0);
+                sum += trims[i];
+                ssum += spark_trims[i];
+            }
+            let mean = sum / n as f64;
+            let smean = ssum / n as f64;
+            for i in 0..n {
+                trims[i] -= mean;
+                spark_trims[i] -= smean;
+            }
+        }
         for i in 0..n {
             let mut cy = Cylinder {
                 phase: spec.firing[i] * rad,
@@ -1233,8 +1289,13 @@ impl System {
                 in_pipe: in_pipe[i / cpu],
                 in_port: in_port[i / cpu],
                 ex_pipe: ex_pipe[i / cpu],
+                intake_noise: PortNoise::new(seed ^ 0x494E_544B, i),
                 exhaust_noise: PortNoise::new(seed, i),
                 burn_rng: Rng::stream(seed ^ 0x4255_524E, i),
+                cyl_trim: 1.0 + trims[i],
+                spark_trim_deg: spark_trims[i],
+                lift_in_prev: 0.0,
+                lift_ex_prev: 0.0,
                 ivo: if wankel { spec.port_in[0] * rad } else { ev_sets[0][0] },
                 ivc: if wankel { spec.port_in[1] * rad } else { ev_sets[0][1] },
                 evo: if wankel { spec.port_ex[0] * rad } else { ev_sets[0][2] },
@@ -1251,6 +1312,7 @@ impl System {
                 burning: false,
                 q_tot: 0.0,
                 burn_dur: 1.0,
+                burn_exp: 3.0,
                 burn_ang: 0.0,
                 spark: cyc - 0.3,
                 xb_prev: 0.0,
@@ -1346,6 +1408,13 @@ impl System {
                 af[g].hold += RHO_ATM * v_d;
             }
         }
+        let lbl_lc = spec.label.to_ascii_lowercase();
+        let name_lc = spec.name.to_ascii_lowercase();
+        let air_cooled = lbl_lc.contains("air-cooled")
+            || name_lc.contains("2cv")
+            || name_lc.contains("type1")
+            || name_lc.contains("porsche_911")
+            || name_lc.contains("porsche_930");
         System {
             phi: 1.0,
             overrun_fuel: 0.0,
@@ -1357,7 +1426,7 @@ impl System {
             af_rng: Rng((seed ^ 0xA5F1_7E00_D15E_A5E5) | 1),
             af_charge: RHO_ATM * v_d,
             fast_math: q.fast_math,
-            block_cache: (f64::NAN, [0.0; 3]),
+            block_cache: (f64::NAN, [0.0; 5]),
             thr_cache: (f64::NAN, 0.0),
             machines,
             turbos,
@@ -1387,7 +1456,23 @@ impl System {
             rpm_prev: spec.idle,
             rpm_rate: 0.0,
             cfl: 0.5,
-            block: [Svf::default(); 3],
+            block: [Svf::default(); 5],
+            dp_dt_lp: 0.0,
+            cav_lo_svf: Svf::default(),
+            cav_mid_svf: Svf::default(),
+            cav_hi_svf: Svf::default(),
+            valve_svf: Svf::default(),
+            valve_hi_svf: Svf::default(),
+            mech_svf: Svf::default(),
+            fan_svf: Svf::default(),
+            fan_phase: 0.0,
+            mech_rng: Rng::stream(seed ^ 0x4D45_4348, 0),
+            air_cooled,
+            coll_p_prev: vec![P_ATM; collectors.len()],
+            hdr_modes: [Svf::default(); 3],
+            hdr_rasp_svf: Svf::default(),
+            hdr_env: 0.0,
+            hdr_rng: Rng::stream(seed ^ 0x4845_4144, 0),
             stats: Stats::default(),
             plenum,
             collectors,
@@ -1696,6 +1781,8 @@ impl System {
                     cy.m_fresh += f * dm;
                     cy.reverted += -(1.0 - f) * dm;
                 }
+            } else if !cy.two {
+                cy.intake_noise.close();
             }
             if !cy.two && le > 0.0 {
                 let cda = if rotor { 0.7 * cy.ex_area * le } else { cy.ex_n * VALVE_CD * (PI * cy.ex_d * cy.lift_ex).min(0.9 * PI / 4.0 * cy.ex_d * cy.ex_d) };
@@ -1875,17 +1962,23 @@ impl System {
                 cy.spilled = 0.0;
                 let load = (cy.m_fresh / (RHO_ATM * cy.v_d)).min(1.2);
                 let x_res = (1.0 - cy.m_fresh / cy.m).clamp(0.0, 1.0);
-                let sigma = 0.035 + 0.5 * (x_res - 0.18).max(0.0);
+                let sigma = 0.056 + 0.55 * (x_res - 0.16).max(0.0);
                 let g1 = cy.burn_rng.noise();
                 let g2 = cy.burn_rng.noise();
+                let g3 = cy.burn_rng.noise();
+                let g4 = cy.burn_rng.noise();
                 let dur_deg = (40.0 + 14.0 * (rpm / 6000.0) + 20.0 * (1.0 - load.min(1.0)) + 60.0 * (x_res - 0.12).max(0.0)) * (1.0 + sigma * g1).clamp(0.6, 1.8);
+                // Per-cycle turbulent flame-wrinkling varies burn steepness organically
+                cy.burn_exp = (3.0 + 0.34 * (sigma / 0.056).min(1.8) * g4).clamp(2.2, 3.8);
                 // the same burn takes more shaft degrees when the cycle is longer (and a rotor's long, thin chamber burns slower still)
                 let kc = if cy.rotor_r > 0.0 { cy.cyc / FOUR_PI } else { 1.0 };
                 let dur_deg = dur_deg * kc * cy.burn_scale;
                 // mixture: slower burns away from phi 1.05 (the spark follows, as an ECU's map would)
                 let dur_deg = if self.phi != 1.0 { dur_deg * mixture_burn_dur(self.phi) } else { dur_deg };
                 cy.burn_dur = dur_deg * PI / 180.0;
-                let mut adv = (0.517 * dur_deg - 8.0 * kc).clamp(2.0, 60.0 * kc * cy.burn_scale);
+                // Cycle-to-cycle ignition-delay dispersion (~1.3 deg at WOT, wider at idle) + cylinder trim
+                let jitter_deg = (1.3 * (sigma / 0.056).min(2.5) * g3 + cy.spark_trim_deg).clamp(-5.5, 5.5);
+                let mut adv = (0.517 * dur_deg - 8.0 * kc + jitter_deg).clamp(2.0, 60.0 * kc * cy.burn_scale);
                 if self.knock_k > 0.0 {
                     // knock-limited retard on boost (an ECU's knock map, as a rule; an estimate)
                     adv = (adv - self.knock_k * (cy.p_ivc / 1e5 - self.knock_onset).max(0.0)).max(1.0);
@@ -1960,7 +2053,7 @@ impl System {
                     if fire && fires < 1.0 {
                         fire = self.af_rng.uniform() < fires;
                     }
-                    let mut q = if fire { self.spec.heat_q * cy.m_fresh * eff * idle_eff } else { 0.0 };
+                    let mut q = if fire { self.spec.heat_q * cy.cyl_trim * cy.m_fresh * eff * idle_eff } else { 0.0 };
                     let burn = if late { OVERRUN_BURN } else { 1.0 };
                     if phi != 1.0 || late {
                         q *= mixture_heat(phi) * burn;
@@ -2000,7 +2093,13 @@ impl System {
             if cy.burning {
                 cy.burn_ang += dth;
                 let x = cy.burn_ang / cy.burn_dur;
-                let xb = if x >= 1.15 { 1.0 } else { 1.0 - (-5.0 * x * x * x).exp() };
+                let xb = if x >= 1.15 {
+                    1.0
+                } else if x <= 0.0 {
+                    0.0
+                } else {
+                    1.0 - (-5.0 * x.powf(cy.burn_exp)).exp()
+                };
                 let dq = cy.q_tot * (xb - cy.xb_prev);
                 cy.e += dq;
                 cy.hrr = if cy.q_tot > 0.0 { (xb - cy.xb_prev) / dth * cy.burn_dur } else { 0.0 };
@@ -2300,22 +2399,94 @@ impl System {
         // microphones: each open end is a monopole, p = rho0 * dQ/dt / (4 pi r)
         let mut out = [0.0f64; 4];
         let fs = 1.0 / dt;
+        let thr_eff = self.throttle_eff.max(1e-4);
         for si in 0..self.sources.len() {
-            let (q, jet) = match self.sources[si].kind {
+            let (q_raw, jet, intake_flow) = match self.sources[si].kind {
                 SrcKind::PipeRight(pi) => {
                     let p = &self.pipes[pi];
                     let w = p.prim(p.n - 1);
-                    (p.out_r.q, Some((w, p.dia[p.n - 1], p.af[p.n])))
+                    (p.out_r.q, Some((w, p.dia[p.n - 1], p.af[p.n])), None)
                 }
-                SrcKind::PipeLeft(pi) => (self.pipes[pi].out_l.q, None),
-                SrcKind::Orifice(oi) => (-self.orifs[oi].mdot / RHO_ATM, None),
+                SrcKind::PipeLeft(pi) => {
+                    let p = &self.pipes[pi];
+                    let area = p.af[0].max(1e-6);
+                    let u_in = (p.out_l.q / area).abs();
+                    (p.out_l.q, None, Some((u_in, p.dia[0], area)))
+                }
+                SrcKind::Orifice(oi) => {
+                    let o = &self.orifs[oi];
+                    let q_o = -o.mdot / RHO_ATM;
+                    let a_eff = (0.8 * o.area * thr_eff).max(1e-6);
+                    let d_eff = (4.0 * a_eff / PI).sqrt();
+                    let u_in = (q_o / a_eff).abs().min(C_ATM);
+                    (q_o, None, Some((u_in, d_eff, a_eff)))
+                }
             };
             let s = &mut self.sources[si];
+            let q = if s.itb_fc > 0.0 {
+                // Flanagan radiation inductance low-pass for ITB velocity-stack orifices
+                let a_rad = 1.0 - (-2.0 * PI * s.itb_fc * dt).exp();
+                s.rad_lp += a_rad * (q_raw - s.rad_lp);
+                s.rad_lp
+            } else {
+                q_raw
+            };
             let mut sig = RHO_ATM * (q - s.q_prev) / dt / (4.0 * PI * s.dist);
             s.q_prev = q;
             if s.stem == 0 {
                 if let Some((w, d, area)) = jet {
-                    sig += jet_noise(s, w, d, area, fs);
+                    // 1. Turbulent thermal-slug phase jitter: simulates local c = sqrt(gamma R T)
+                    //    fluctuations in hot exhaust gas, breaking robotic 1D comb-filter locking
+                    //    at 1-4 kHz while preserving tight low-frequency bass phase.
+                    let c_gas = w.a().max(260.0);
+                    let u_abs = w.u.abs().min(c_gas);
+                    let mach = (u_abs / c_gas).clamp(0.0, 0.85);
+                    if !s.delay_buf.is_empty() {
+                        let mask = s.delay_buf.len() - 1;
+                        s.delay_buf[s.delay_pos] = sig;
+                        let a_j = 1.0 - (-2.0 * PI * 32.0 * dt).exp();
+                        s.jitter_lp += a_j * (s.jet_rng.noise() - s.jitter_lp);
+                        let j_norm = (s.jitter_lp * ((2.0 - a_j) / a_j).sqrt().min(18.0)).clamp(-2.5, 2.5);
+                        let depth_s = (0.000035 + 0.00011 * mach).min(0.00013);
+                        let delay_s = (0.00036 + depth_s * j_norm).clamp(0.00004, 0.0012);
+                        let d_samp = (delay_s * fs).clamp(1.0, (s.delay_buf.len() - 2) as f64);
+                        let i0 = d_samp.floor() as usize;
+                        let frac = d_samp - i0 as f64;
+                        let v0 = s.delay_buf[s.delay_pos.wrapping_sub(i0) & mask];
+                        let v1 = s.delay_buf[s.delay_pos.wrapping_sub(i0 + 1) & mask];
+                        sig = v0 + frac * (v1 - v0);
+                        s.delay_pos = (s.delay_pos + 1) & mask;
+                    }
+
+                    // 2. Track instantaneous positive blowdown pulse envelope
+                    let pos = sig.max(0.0);
+                    let tau_env = if pos > s.pulse_env { 0.00035 } else { 0.0042 };
+                    let a_env = 1.0 - (-dt / tau_env).exp();
+                    s.pulse_env += a_env * (pos - s.pulse_env);
+
+                    // 3. Mild asymmetric acoustic wave-steepening (restores positive compression crack
+                    //    and realistic kurtosis smoothed away by 1D grid diffusion) + 12 Hz DC block
+                    let norm = (s.pulse_env * 2.2).max(0.8);
+                    let steep = sig + 0.16 * sig * sig.abs() / (norm + sig.abs());
+                    let a_dc = 1.0 - (-2.0 * PI * 12.0 * dt).exp();
+                    s.dc_lp += a_dc * (steep - s.dc_lp);
+                    sig = steep - s.dc_lp;
+
+                    // 4. Cyclostationary (pulse-locked) exhaust blowdown rasp / bark:
+                    //    broadband turbulence strongly amplitude-modulated by each firing pulse's
+                    //    leading edge so every stroke carries organic crackle/snarl instead of steady hiss.
+                    let burst = (pos / (s.pulse_env + 0.35)).clamp(0.0, 2.4);
+                    let u_norm = (u_abs / 150.0).clamp(0.18, 2.2);
+                    let fc_r_lo = (390.0 + 240.0 * u_norm).clamp(360.0, 1100.0);
+                    let fc_r_mid = (1220.0 + 620.0 * u_norm).clamp(1100.0, 2900.0);
+                    let fc_r_hi = (3100.0 + 1050.0 * u_norm).clamp(2800.0, 6200.0);
+                    let r_lo = band_noise(&mut s.rasp_lo, &mut s.jet_rng, fc_r_lo, 0.85, fs);
+                    let r_mid = band_noise(&mut s.rasp_mid, &mut s.jet_rng, fc_r_mid, 0.95, fs);
+                    let r_hi = band_noise(&mut s.rasp_hi, &mut s.jet_rng, fc_r_hi, 1.0, fs);
+                    let rasp_env = 0.25 * (0.35 + 0.65 * u_norm.min(1.6)) * (0.28 + 0.72 * burst) * s.pulse_env;
+                    let rasp = rasp_env * (0.52 * r_lo + 0.36 * r_mid + 0.12 * r_hi);
+
+                    sig += rasp + exhaust_aero_noise(s, w, d, area, fs);
                 }
                 out[0] += sig * (1.0 - s.pan) * 2.0f64.sqrt();
                 out[1] += sig * s.pan * 2.0f64.sqrt();
@@ -2324,11 +2495,12 @@ impl System {
                     if let Some((w, d, area)) = jet {
                         sig += jet_noise(s, w, d, area, fs);
                     }
-                }
-                // The vent sits inside the engine bay. Estimate 8 dB of
-                // shielding for both its pressure pulse and its turbulent jet.
-                if s.jet {
+                    // The vent sits inside the engine bay. Estimate 8 dB of
+                    // shielding for both its pressure pulse and its turbulent jet.
                     sig *= 0.4;
+                } else if let Some((u_in, d_in, a_in)) = intake_flow {
+                    // Intake induction & throttle-plate dipole air rush
+                    sig += intake_aero_noise(s, u_in, d_in, a_in, thr_eff, fs);
                 }
                 out[2] += sig;
             }
@@ -2343,30 +2515,158 @@ impl System {
             }
         }
         let qt = prof::lap(cat::MICS, qt);
-        // turbo whistle stand-in, radiated from the turbo into the intake stem (turbo engines only)
-        if !self.turbos.is_empty() {
-            for t in &self.turbos {
-                out[2] += t.wh_q;
+        // supercharger casing structural radiation + aero hiss into intake/bay stem
+        if !self.machines.is_empty() {
+            for m in &self.machines {
+                out[2] += m.case_q;
             }
         }
-        // structure-borne noise: cylinder pressure rise rate ringing a few block modes (a tuned stand-in, not first principles)
-        let mut x = 0.0;
+        // turbocharger intake/compressor sound + BOV seat hiss + exhaust turbine/wastegate sound
+        if !self.turbos.is_empty() {
+            let nt = self.turbos.len();
+            for (k, t) in self.turbos.iter().enumerate() {
+                out[2] += t.wh_q + 0.4 * t.wh_bov;
+                let pan = if nt == 1 { 0.5 } else { 0.15 + 0.7 * k as f64 / (nt - 1) as f64 };
+                out[0] += t.wh_ex * (1.0 - pan) * 2.0f64.sqrt();
+                out[1] += t.wh_ex * pan * 2.0f64.sqrt();
+            }
+        }
+        // Pre-turbine / exhaust-header thin-wall metallic radiation:
+        // Thin steel headers & manifolds radiate sharp cylinder blowdown transients directly
+        // through their walls before muffler/turbine low-passing. This is especially crucial on
+        // turbocharged engines (where the 0D turbine orifice heavily filters tailpipe HF),
+        // restoring authentic firing-order warble and metallic header bark.
+        if !self.collectors.is_empty() && !self.sources.iter().all(|s| s.stem != 0) {
+            let mut dp_coll = 0.0;
+            for (ci, &cv) in self.collectors.iter().enumerate() {
+                let pc = self.vols[cv].p();
+                if ci < self.coll_p_prev.len() {
+                    dp_coll += (pc - self.coll_p_prev[ci]) / dt;
+                    self.coll_p_prev[ci] = pc;
+                }
+            }
+            let nc = (self.collectors.len() as f64).sqrt().max(1.0);
+            let dp_norm = dp_coll / nc;
+            let hdr_modes: [(f64, f64, f64); 3] = [
+                (480.0, 1.65, 0.55),
+                (1380.0, 2.0, 0.90),
+                (2950.0, 1.9, 0.65),
+            ];
+            let mut hdr_ring = 0.0;
+            for (m, &(fc, qf, gain)) in hdr_modes.iter().enumerate() {
+                let g = (PI * fc.min(0.42 * fs) / fs).tan();
+                hdr_ring += gain * self.hdr_modes[m].bp(dp_norm, g, 1.0 / qf);
+            }
+            // Pulse-locked metallic header rasp (prevents the header layer from sounding tonal/comb-like)
+            let dp_pos = dp_norm.max(0.0);
+            let tau_h = if dp_pos > self.hdr_env { 0.0004 } else { 0.0055 };
+            let a_h = 1.0 - (-dt / tau_h).exp();
+            self.hdr_env += a_h * (dp_pos - self.hdr_env);
+            let hdr_burst = (dp_pos / (self.hdr_env + 1e5)).clamp(0.0, 2.2);
+            let hdr_n = band_noise(&mut self.hdr_rasp_svf, &mut self.hdr_rng, 1850.0, 0.85, fs);
+            let hdr_rasp = 0.35 * self.hdr_env * (0.25 + 0.75 * hdr_burst) * hdr_n;
+            // Stronger on turbocharged / open competition exhausts where the turbine masks tailpipe HF
+            let is_turbo = !self.turbos.is_empty();
+            let is_open_turbo = self.turbos.iter().any(|t| t.bov.as_ref().is_none_or(|b| b.mode != 1));
+            let hdr_scale = if is_turbo {
+                if is_open_turbo { 2.4e-8 } else { 1.15e-8 }
+            } else {
+                6.2e-9
+            };
+            let hdr_sig = hdr_scale * (hdr_ring + hdr_rasp);
+            let hdr_half = hdr_sig * std::f64::consts::FRAC_1_SQRT_2;
+            out[0] += hdr_half;
+            out[1] += hdr_half;
+        }
+        // ---- Mechanical & structure-borne engine layer:
+        // Replaces raw smooth midrange dp/dt comb with stochastic in-cylinder combustion-cavity
+        // bursts, subtle structural weight, crisp valvetrain/injector metallic ticks, timing-drive
+        // mechanical whir, and (on air-cooled engines) aerodynamic cooling fan.
+        let mut dp_dt = 0.0;
+        let mut comb_burst = 0.0;
+        let mut valve_imp = 0.0;
+        let omega_now = self.omega;
         for cy in self.cyls.iter_mut() {
             let p = cy.p();
-            x += (p - cy.p_prev) / dt;
+            let dp = (p - cy.p_prev) / dt;
+            dp_dt += dp;
             cy.p_prev = p;
+            // Combustion-chamber acoustic cavity excitation scales with rapid positive pressure rise during burn
+            if cy.hrr > 0.0 && dp > 0.0 {
+                comb_burst += (dp * 1e-9).min(12.0) * (p / 3.0e6).sqrt().min(2.2);
+            }
+            if !cy.two && cy.rotor_r == 0.0 {
+                // Valve closing onto its seat injects a brief high-frequency metallic transient.
+                if cy.lift_in_prev > 0.0 && cy.lift_in == 0.0 {
+                    let jitter = 0.65 + 0.70 * self.mech_rng.uniform();
+                    valve_imp += jitter * cy.in_n * cy.in_lift_max * omega_now;
+                }
+                if cy.lift_ex_prev > 0.0 && cy.lift_ex == 0.0 {
+                    let jitter = 0.65 + 0.70 * self.mech_rng.uniform();
+                    valve_imp += 1.20 * jitter * cy.ex_n * cy.ex_lift_max * omega_now;
+                }
+            }
+            cy.lift_in_prev = cy.lift_in;
+            cy.lift_ex_prev = cy.lift_ex;
         }
-        let modes = [(650.0, 5.0, 1.0), (1450.0, 6.0, 0.7), (2900.0, 7.0, 0.45)];
+        // High-pass dp/dt above 1.4 kHz to emphasize sharp pressure acceleration without 600-850 Hz honk
+        let a_acc = 1.0 - (-2.0 * PI * 1400.0 * dt).exp();
+        self.dp_dt_lp += a_acc * (dp_dt - self.dp_dt_lp);
+        let dp_acc = dp_dt - self.dp_dt_lp;
+        let comb_drive = 0.14 * dp_dt + 2.1 * dp_acc;
+
+        // Subtle low-Q engine-block structural body (midrange heavily tamed to prevent +30 dB tonal comb)
+        let modes: [(f64, f64, f64); 5] = [
+            (280.0, 1.5, 0.35),
+            (760.0, 1.8, 0.28),
+            (1680.0, 2.2, 0.55),
+            (3100.0, 2.4, 0.60),
+            (5100.0, 2.2, 0.42),
+        ];
         if fs != self.block_cache.0 {
-            self.block_cache = (fs, [0.0; 3]);
+            self.block_cache = (fs, [0.0; 5]);
             for (m, (f, _, _)) in modes.iter().enumerate() {
-                self.block_cache.1[m] = (PI * f / fs).tan();
+                self.block_cache.1[m] = (PI * f.min(0.42 * fs) / fs).tan();
             }
         }
+        let mut blk = 0.0;
         for (m, (_, qf, gain)) in modes.iter().enumerate() {
             let g = self.block_cache.1[m];
-            out[3] += gain * self.block[m].bp(x, g, 1.0 / qf) * 2.0e-10;
+            blk += gain * self.block[m].bp(comb_drive, g, 1.0 / qf) * 0.65e-10;
         }
+        // Stochastic in-cylinder combustion cavity punch & mechanical grit (non-tonal, natural HF rolloff)
+        let cav_sig = if comb_burst > 1e-4 {
+            let c_lo = band_noise(&mut self.cav_lo_svf, &mut self.mech_rng, 290.0, 1.35, fs);
+            let c_mid = band_noise(&mut self.cav_mid_svf, &mut self.mech_rng, 2150.0, 1.9, fs);
+            let c_hi = band_noise(&mut self.cav_hi_svf, &mut self.mech_rng, 3750.0, 2.0, fs);
+            let env = (comb_burst / (self.cyls.len() as f64).sqrt()).min(3.5);
+            0.048 * env * (0.50 * c_lo + 0.45 * c_mid + 0.22 * c_hi)
+        } else {
+            0.0
+        };
+        // Valvetrain seating ticks (dual-band metallic click) + continuous cam/chain/injector mechanical bed
+        let g_v1 = (PI * 3100.0_f64.min(0.42 * fs) / fs).tan();
+        let g_v2 = (PI * 5200.0_f64.min(0.42 * fs) / fs).tan();
+        let v_in = valve_imp / dt;
+        let seat_tick = (0.65 * self.valve_svf.bp(v_in, g_v1, 1.0 / 2.2)
+            + 0.35 * self.valve_hi_svf.bp(v_in, g_v2, 1.0 / 2.4))
+            * 2.4e-6;
+        let n_scale = (self.cyls.len() as f64 / 4.0).sqrt();
+        let rpm_norm = (rpm / 3000.0).max(0.22);
+        let fc_mech = (620.0 + 0.46 * rpm).clamp(600.0, 4800.0);
+        let mech_bed = band_noise(&mut self.mech_svf, &mut self.mech_rng, fc_mech, 0.85, fs)
+            * 0.026 * n_scale * rpm_norm.powf(1.15);
+        // Air-cooled cooling-fan whoosh (Porsche 911 / VW Type 1 / 2CV): purely aerodynamic blade-chopped rush
+        let fan_sig = if self.air_cooled {
+            let f_fan = (11.0 * 1.3 * rpm / 60.0).clamp(150.0, 5200.0);
+            self.fan_phase = (self.fan_phase + 2.0 * PI * f_fan * dt) % (2.0 * PI);
+            let fan_n = band_noise(&mut self.fan_svf, &mut self.mech_rng, (0.95 * f_fan).clamp(420.0, 4200.0), 1.4, fs);
+            let blade_mod = 0.72 + 0.28 * self.fan_phase.sin();
+            0.052 * rpm_norm.powf(1.55) * blade_mod * fan_n
+        } else {
+            0.0
+        };
+        out[3] = blk + cav_sig + seat_tick + mech_bed + fan_sig;
         if let Some(a) = pm0 {
             self.prof[4] += a.elapsed().as_nanos() as u64;
         }
@@ -2554,6 +2854,49 @@ impl System {
     }
 }
 
+/// Exhaust aerodynamic noise at an open tailpipe: combines Lighthill's u^8 free-jet
+/// quadrupole noise with subsonic dipole internal/lip vortex-shedding noise (power ~ u^6)
+/// split across mid-roar and high-frequency lip-shear Strouhal bands.
+#[inline]
+fn exhaust_aero_noise(s: &mut Source, w: Prim, d: f64, area: f64, fs: f64) -> f64 {
+    let quad = jet_noise(s, w, d, area, fs);
+    let c = w.a().max(250.0);
+    let u = w.u.abs().min(c);
+    if u < 2.0 {
+        return quad;
+    }
+    let u3 = u * u * u;
+    // Dipole power ~ C_d * rho * u^6 * A / c^3  =>  p_rms ~ sqrt(C_d * rho * rho0 * c0 / (4 pi r^2 * c^3) * A) * u^3
+    let w_dip = 1.8e-6 * w.rho * (u3 * u3) * area / (c * c * c);
+    let p_dip = (w_dip * RHO_ATM * C_ATM / (4.0 * PI * s.dist * s.dist)).sqrt();
+    let d_eff = d.max(0.02);
+    let fc_mid = (0.24 * u / d_eff).clamp(240.0, 2600.0);
+    let fc_hi = (0.85 * u / d_eff).clamp(1400.0, 6800.0);
+    let n_mid = band_noise(&mut s.dipole_mid, &mut s.jet_rng, fc_mid, 0.75, fs);
+    let n_hi = band_noise(&mut s.dipole_hi, &mut s.jet_rng, fc_hi, 0.90, fs);
+    quad + p_dip * (0.75 * n_mid + 0.55 * n_hi)
+}
+
+/// Intake induction & throttle-plate dipole aerodynamic air rush.
+#[inline]
+fn intake_aero_noise(s: &mut Source, u: f64, d: f64, area: f64, thr_eff: f64, fs: f64) -> f64 {
+    if u < 2.0 {
+        return 0.0;
+    }
+    let u_cl = u.min(C_ATM);
+    let u3 = u_cl * u_cl * u_cl;
+    // Partially closed throttle generates stronger vortex shedding per unit area.
+    let blade_factor = 1.0 + 1.4 * (1.0 - thr_eff).clamp(0.0, 1.0);
+    let w_dip = 1.8e-7 * blade_factor * RHO_ATM * (u3 * u3) * area / (C_ATM * C_ATM * C_ATM);
+    let p_dip = (w_dip * RHO_ATM * C_ATM / (4.0 * PI * s.dist * s.dist)).sqrt();
+    let d_eff = d.max(0.015);
+    let fc_mid = (0.28 * u_cl / d_eff).clamp(380.0, 3200.0);
+    let fc_hi = (0.90 * u_cl / d_eff).clamp(1600.0, 6800.0);
+    let n_mid = band_noise(&mut s.dipole_mid, &mut s.jet_rng, fc_mid, 0.85, fs);
+    let n_hi = band_noise(&mut s.dipole_hi, &mut s.jet_rng, fc_hi, 1.0, fs);
+    p_dip * (0.65 * n_mid + 0.55 * n_hi)
+}
+
 /// Turbulent jet mixing noise at an open pipe end (Lighthill's eighth-power law), band-limited
 /// around St ~ 0.25; pascals at the source's distance.
 #[inline]
@@ -2609,8 +2952,9 @@ fn valve_exchange(cy: &mut Cylinder, pipe: &mut Pipe, port: Port, cda: f64, dt: 
     let t_y = cy.t();
     let (up, temp, down) = if w.p > p_y { (w.p, t_c, p_y) } else { (p_y, t_y, w.p) };
     let mut rate = orifice_mdot(cda, up, temp, down);
-    if matches!(port, Port::Exhaust) {
-        rate = cy.exhaust_noise.flow(rate, cda, up, temp, dt);
+    match port {
+        Port::Exhaust => rate = cy.exhaust_noise.flow(rate, cda, up, temp, dt),
+        Port::Intake => rate = cy.intake_noise.intake_flow(rate, cda, up, temp, dt),
     }
     let mut dm = rate * dt;
     if w.p > p_y {
@@ -2656,7 +3000,8 @@ fn valve_exchange_vol(cy: &mut Cylinder, port: &mut Volume, cda: f64, dt: f64, h
     let (p_v, t_v) = (port.p() + head, port.t());
     let (p_y, t_y) = (cy.p(), cy.t());
     if p_v > p_y {
-        let mut dm = orifice_mdot(cda, p_v, t_v, p_y) * dt;
+        let rate = cy.intake_noise.intake_flow(orifice_mdot(cda, p_v, t_v, p_y), cda, p_v, t_v, dt);
+        let mut dm = rate * dt;
         dm = exchange_mass(dm, p_v - p_y, t_v, port.v, cy.v).min(0.3 * port.m);
         let h = CP * t_v;
         port.m -= dm;
@@ -2665,7 +3010,8 @@ fn valve_exchange_vol(cy: &mut Cylinder, port: &mut Volume, cda: f64, dt: f64, h
         cy.e += dm * h;
         dm
     } else {
-        let mut dm = orifice_mdot(cda, p_y, t_y, p_v) * dt;
+        let rate = cy.intake_noise.intake_flow(orifice_mdot(cda, p_y, t_y, p_v), cda, p_y, t_y, dt);
+        let mut dm = rate * dt;
         dm = exchange_mass(dm, p_y - p_v, t_y, port.v, cy.v).min(0.3 * cy.m);
         let h = CP * t_y;
         port.m += dm;

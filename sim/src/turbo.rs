@@ -21,10 +21,13 @@
 //!   added to the intake stem at blade-pass frequencies of the simulated shaft speed, its size from
 //!   the simulated pressure rise, tip speed and surge margin.
 
+use crate::acoustics::{band_noise, Svf};
 use crate::boost::{orifice_between, Intercooler};
 use crate::engine::Volume;
 use crate::gas::*;
 use std::f64::consts::PI;
+
+const TAU: f64 = 2.0 * PI;
 
 /// One turbine inlet (a scroll fed by one or more exhaust collectors).
 pub struct Scroll {
@@ -109,23 +112,40 @@ pub struct Turbo {
     pub wg: Option<Wastegate>,
     pub bov: Option<Bov>,
     pub ic: Option<Intercooler>,
-    // whistle stand-in
+    // aerodynamic turbocharger acoustic state (broadband rush + breathy resonant noise, no raw sine whistles)
     pub whistle: f64,
-    /// highest whistle partial allowed: 0.45 of the engine's sample rate (not of a substep's) and 20 kHz
+    /// highest resonant frequency allowed: 0.45 of the engine's sample rate (not of a substep's) and 20 kHz
     pub f_max: f64,
     pub blades: f64,
     pub splitters: f64,
-    wh_phase: [f64; 3],
     wh_rng: Rng,
-    wh_lp: f64,
-    wh_slow: f64,
+    wh_pu_lp: f64,
+    wh_tract_lp: f64,
+    wh_air_lp: f64,
+    wh_omega_lp: f64,
+    wh_chop_phase: f64,
+    wh_air_lo_svf: Svf,
+    wh_air_hi_svf: Svf,
+    wh_spool_1x_svf: Svf,
+    wh_spool_2x_svf: Svf,
+    wh_bpf_svf: Svf,
+    wh_surge_svf: Svf,
+    wh_thump_svf: Svf,
+    wh_turb_svf: Svf,
+    wh_wg_svf: Svf,
+    wh_bov_svf: Svf,
     // last step, for telemetry and checks
     pub pr_c: f64,
     pub phi: f64,
     pub surge_margin: f64,
     pub p_comp: f64,
     pub p_turb: f64,
+    /// compressor/intake-side acoustic pressure at 1 m (Pa)
     pub wh_q: f64,
+    /// turbine/wastegate exhaust-side acoustic pressure at 1 m (Pa)
+    pub wh_ex: f64,
+    /// blow-off valve choked seat hiss at 1 m (Pa), zeroed when not venting
+    pub wh_bov: f64,
     // cumulative
     pub w_t: f64,
     pub w_c: f64,
@@ -238,8 +258,10 @@ impl Turbo {
         let mut w_t = 0.0;
         let (py, vy) = (vols[self.y].p(), vols[self.y].v);
         let u_t = 0.5 * self.omega * self.d_t;
+        let mut px_max = py;
         for s in self.scrolls.iter_mut() {
             let (px, tx, vx, mx) = (vols[s.x].p(), vols[s.x].t(), vols[s.x].v, vols[s.x].m);
+            px_max = px_max.max(px);
             s.mdot = 0.0;
             if px <= py {
                 continue;
@@ -307,40 +329,134 @@ impl Turbo {
             ic.q_out += q;
         }
 
-        // Acoustic proxy only. Follow the shaft through flow reversals, but fade
-        // blade loading to zero as forward flow collapses. No free-running flutter LFO.
+        // ---- Aerodynamic turbocharger acoustic model
+        // Real turbochargers are dominated by broadband inducer/diffuser air rush with a breathy,
+        // noise-excited resonant spool formant (filtered noise, NOT pure sine oscillators).
         self.wh_q = 0.0;
-        if self.whistle > 0.0 && self.omega > 100.0 {
-            let f_rot = self.omega / (2.0 * PI);
-            let tip = u2 / 400.0;
-            let load = (self.pr_c - 1.0).max(0.0) * tip * tip;
-            let forward = (phi / self.surge_phi()).clamp(0.0, 1.0);
-            let freqs = [self.blades * f_rot, (self.blades + self.splitters) * f_rot, 2.0 * (self.blades + self.splitters) * f_rot];
-            let gains = [1.0, 0.6, 0.25];
-            let mut tone = 0.0;
-            for i in 0..3 {
-                let f = freqs[i];
-                self.wh_phase[i] = (self.wh_phase[i] + 2.0 * PI * f * dt) % (2.0 * PI);
-                if f < self.f_max {
-                    // Estimated housing attenuation and a smooth upper band edge.
-                    let edge = ((self.f_max - f) / 2000.0).min(1.0);
-                    tone += gains[i] * self.wh_phase[i].sin() * edge / (1.0 + (f / 6500.0).powi(2));
-                }
+        self.wh_ex = 0.0;
+        self.wh_bov = 0.0;
+        let fs = 1.0 / dt;
+        // Track inlet airbox pressure ripple so induction air rush pulses naturally with cylinder suction.
+        let a_pu = 1.0 - (-TAU * 45.0 * dt).exp();
+        self.wh_pu_lp += a_pu * (pu - self.wh_pu_lp);
+        let pu_mod = (1.0 + 3.2 * (pu - self.wh_pu_lp) / P_ATM).clamp(0.65, 1.40);
+        // Track shaft acceleration (spool-up / spool-down transients are when turbo whine stands out most).
+        let a_om = 1.0 - (-TAU * 3.5 * dt).exp();
+        self.wh_omega_lp += a_om * (self.omega - self.wh_omega_lp);
+        let spool_trans = ((self.omega - self.wh_omega_lp).abs() / (self.omega.max(500.0) * 0.15)).clamp(0.0, 1.0);
+
+        // Choked blow-off valve seat hiss (follows real vent flow, independent of whistle gain)
+        if let Some(b) = self.bov.as_ref() {
+            if b.mode == 2 && b.mdot > 1e-4 {
+                let dp_bov = ((vols[b.from].p() - P_ATM) / P_ATM).max(0.0);
+                let fc_bov = (2400.0 + 2400.0 * dp_bov.min(2.0)).clamp(2200.0, 7200.0);
+                let hiss = band_noise(&mut self.wh_bov_svf, &mut self.wh_rng, fc_bov, 1.35, fs);
+                self.wh_bov = 0.72 * (b.mdot * 8.0).min(1.8) * dp_bov.sqrt().min(1.6) * hiss;
             }
-            // Turbulent broadband component scales with throughflow and pressure
-            // drop. During surge the actual reverse jet sets the burst envelope.
-            // Both corner frequencies and RMS stay comparable across solver rates.
-            let a = 1.0 - (-2.0 * PI * 3200.0 * dt).exp();
-            let b = 1.0 - (-2.0 * PI * 550.0 * dt).exp();
-            self.wh_lp += a * (self.wh_rng.noise() - self.wh_lp);
-            self.wh_slow += b * (self.wh_lp - self.wh_slow);
-            let air = (self.wh_lp - self.wh_slow) * ((2.0 - a) / a).sqrt();
+        }
+
+        if self.whistle > 0.0 && self.omega > 100.0 {
+            let f_rot = self.omega / TAU;
+            let tip = (u2 / 400.0).min(1.5);
+            let pr_ex = (self.pr_c - 1.0).max(0.0);
+            let forward = (phi / self.surge_phi()).clamp(0.0, 1.0);
+            let u_ind = (m1.max(0.0) / (rho_u * self.a_ind.max(1e-5))).min(300.0);
+            let near_surge = (1.0 - self.surge_margin / 0.35).clamp(0.0, 1.0);
+            let near_choke = ((phi / self.phi_c - 0.78) / 0.22).clamp(0.0, 1.0);
+
+            // Recirculating street airboxes (e.g. modern OEM Civic Type R) heavily damp compressor
+            // whine compared to open/vented competition rally intakes (Audi S1 E2, Peugeot T16).
+            let is_street_box = self.bov.as_ref().is_some_and(|b| b.mode == 1);
+
+            // 1. Dominant broadband compressor induction & diffuser air rush ("jet whoosh", ~75-85% of turbo energy).
+            let fc_lo = (480.0 + 9.5 * u_ind + 2.8 * u2).clamp(450.0, 2600.0);
+            let fc_hi = (1750.0 + 14.0 * u_ind + 4.8 * u2 + 1200.0 * near_choke - 450.0 * near_surge)
+                .clamp(1400.0, 5800.0);
+            let air_lo = band_noise(&mut self.wh_air_lo_svf, &mut self.wh_rng, fc_lo, 0.78, fs);
+            let air_hi = band_noise(&mut self.wh_air_hi_svf, &mut self.wh_rng, fc_hi, 0.92, fs);
+            let air_raw = 0.62 * air_lo + 0.38 * air_hi;
+            let a_air_lp = 1.0 - (-TAU * 6200.0 * dt).exp();
+            self.wh_air_lp += a_air_lp * (air_raw - self.wh_air_lp);
+            let air_amp = (0.070 + 0.17 * pr_ex + 0.24 * near_choke + 0.20 * near_surge)
+                * tip * (0.25 + 0.75 * forward) * if is_street_box { 1.0 } else { 1.35 };
+
+            // 2. Breathy resonant aerodynamic spool whine: turbulent inflow noise filtered through
+            //    shaft-tracking SVF resonances (Q ~ 6.5..9). This creates a genuine rushing jet-like
+            //    spool pitch (~4-9 dB above local air rush) instead of a shrill dentist's-drill sine.
+            let q_spool = if is_street_box { 6.5 } else { 8.8 };
+            let mut spool_whine = 0.0;
+            if f_rot > 180.0 && f_rot < self.f_max {
+                let edge = ((self.f_max - f_rot) / 2000.0).min(1.0);
+                // Natural acoustic attenuation in the 2.5-4.5 kHz ear-sensitivity band so fast small
+                // OEM turbos (~180k rpm, 3 kHz) stay warm and breathy rather than piercing.
+                let ear_roll = 1.0 / (1.0 + (f_rot / 2100.0).powi(2));
+                let n1 = band_noise(&mut self.wh_spool_1x_svf, &mut self.wh_rng, f_rot, q_spool, fs);
+                spool_whine += n1 * edge * ear_roll;
+            }
+            let f_2x = 2.0 * f_rot;
+            if f_2x > 360.0 && f_2x < self.f_max {
+                let edge = ((self.f_max - f_2x) / 2000.0).min(1.0);
+                let ear_roll = 1.0 / (1.0 + (f_2x / 3200.0).powi(2));
+                let n2 = band_noise(&mut self.wh_spool_2x_svf, &mut self.wh_rng, f_2x, q_spool * 0.85, fs);
+                spool_whine += 0.34 * n2 * edge * ear_roll;
+            }
+            // Subtle high-frequency blade-pass aerodynamic sheen (broadened noise resonance, fades cleanly at f_max).
+            let f_bpf = self.blades * f_rot;
+            let mut bpf_sheen = 0.0;
+            if f_bpf > 800.0 && f_bpf < self.f_max {
+                let edge = ((self.f_max - f_bpf) / 2500.0).min(1.0);
+                let roll = 1.0 / (1.0 + (f_bpf / 6500.0).powi(2));
+                bpf_sheen = band_noise(&mut self.wh_bpf_svf, &mut self.wh_rng, f_bpf, 8.0, fs) * edge * roll;
+            }
+            // Spool whine peaks proportionally during spool-up / mid-boost transitions and tapers smoothly
+            // at steady WOT rather than blasting relentlessly on top of the exhaust.
+            let trans_boost = 1.0 + 0.55 * spool_trans;
+            let spool_env = (tip * (0.24 + 0.72 * pr_ex.sqrt())).min(1.75) * trans_boost * (0.35 + 0.65 * forward);
+            let whine_mix = if is_street_box { 0.055 } else { 0.21 };
+            let bpf_mix = if is_street_box { 0.015 } else { 0.055 };
+
+            // 3. Authentic multi-chop compressor surge flutter ("stu-tu-tu" rally flutter) on reverse flow / stall.
             let reverse = (-phi / self.surge_phi()).clamp(0.0, 1.0);
             let back_pressure = ((pd - pu) / pu).max(0.0);
-            // Estimated Pa at 1 m. The surge term follows the real pressure
-            // difference even when the reverse branch of the map is unloaded.
-            self.wh_q = self.whistle * (load * forward * (0.42 * tone + 0.035 * air)
-                + 0.85 * reverse * back_pressure * air);
+            let surge_pa = if reverse > 1e-4 && back_pressure > 1e-4 {
+                // Real compressor stall chops airflow at ~11-17 Hz (Greitzer Helmholtz stall rhythm)
+                let f_chop = (10.5 + 6.5 * tip).clamp(9.0, 19.0);
+                self.wh_chop_phase = (self.wh_chop_phase + TAU * f_chop * dt) % TAU;
+                let chop_env = (0.5 + 0.5 * self.wh_chop_phase.sin()).powi(2);
+                let fc_surge = (700.0 + 0.72 * f_rot).clamp(750.0, 2600.0);
+                let chirp = band_noise(&mut self.wh_surge_svf, &mut self.wh_rng, fc_surge, 3.2, fs) * (0.25 + 0.75 * chop_env);
+                let thump = band_noise(&mut self.wh_thump_svf, &mut self.wh_rng, 190.0, 1.35, fs) * (0.4 + 0.6 * chop_env);
+                back_pressure * reverse * (1.35 * chirp + 0.55 * thump)
+            } else {
+                0.0
+            };
+
+            let tract_hz = if is_street_box { 2900.0 } else { 6200.0 };
+            let tract_gain = if is_street_box { 0.50 } else { 0.95 };
+            let raw_in = pu_mod * (air_amp * self.wh_air_lp + spool_env * (whine_mix * spool_whine + bpf_mix * bpf_sheen))
+                + surge_pa;
+            let a_tr = 1.0 - (-TAU * tract_hz * dt).exp();
+            self.wh_tract_lp += a_tr * (raw_in - self.wh_tract_lp);
+            self.wh_q = self.whistle * tract_gain * self.wh_tract_lp;
+
+            // 4. Exhaust-side turbine scroll turbulence & wastegate dump rush (purely aerodynamic — no sine tone).
+            let er_ex = ((px_max - py) / py.max(1e4)).max(0.0);
+            let turb_mod = (er_ex / (er_ex + 0.40)).clamp(0.0, 1.0);
+            let fc_turb = (950.0 + 0.55 * f_rot).clamp(900.0, 3200.0);
+            let turb_rush = 0.045 * tip * turb_mod
+                * band_noise(&mut self.wh_turb_svf, &mut self.wh_rng, fc_turb, 1.15, fs);
+            let wg_hiss = if let Some(wg) = self.wg.as_ref() {
+                if wg.mdot > 1e-4 {
+                    let fc_wg = (1250.0 + 1600.0 * er_ex.min(2.0)).clamp(1200.0, 4400.0);
+                    let n_wg = band_noise(&mut self.wh_wg_svf, &mut self.wh_rng, fc_wg, 1.0, fs);
+                    0.18 * (wg.mdot * 8.0).min(1.6) * er_ex.sqrt().min(1.5) * n_wg
+                } else {
+                    0.0
+                }
+            } else {
+                0.0
+            };
+            self.wh_ex = self.whistle * (turb_rush + wg_hiss);
         }
 
         // ---- shaft: kinetic energy in, out and lost in the bearings
@@ -400,16 +516,30 @@ impl Turbo {
             f_max: 20_000.0,
             blades: t.blades as f64,
             splitters: t.splitters as f64,
-            wh_phase: [0.0; 3],
             wh_rng: Self::new_whistle_rng(seed),
-            wh_lp: 0.0,
-            wh_slow: 0.0,
+            wh_pu_lp: P_ATM,
+            wh_tract_lp: 0.0,
+            wh_air_lp: 0.0,
+            wh_omega_lp: 0.15 * omega_ref,
+            wh_chop_phase: 0.0,
+            wh_air_lo_svf: Svf::default(),
+            wh_air_hi_svf: Svf::default(),
+            wh_spool_1x_svf: Svf::default(),
+            wh_spool_2x_svf: Svf::default(),
+            wh_bpf_svf: Svf::default(),
+            wh_surge_svf: Svf::default(),
+            wh_thump_svf: Svf::default(),
+            wh_turb_svf: Svf::default(),
+            wh_wg_svf: Svf::default(),
+            wh_bov_svf: Svf::default(),
             pr_c: 1.0,
             phi: 0.0,
             surge_margin: 0.0,
             p_comp: 0.0,
             p_turb: 0.0,
             wh_q: 0.0,
+            wh_ex: 0.0,
+            wh_bov: 0.0,
             w_t: 0.0,
             w_c: 0.0,
             w_b: 0.0,

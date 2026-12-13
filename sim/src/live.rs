@@ -1,7 +1,7 @@
 //! Real-time session: one engine, stepped a block at a time for an audio callback, with
 //! stroboscopic telemetry frames for the picture. Exposed to WebAssembly through a C ABI.
 
-use crate::audio::{Decim, Level, RATE};
+use crate::audio::{soft_limit, AcousticMix, Decim, Level, RATE};
 use crate::engine::*;
 use crate::prof::{self, cat};
 use crate::spec::{self, EngineSpec};
@@ -31,6 +31,7 @@ pub struct Live {
     throttle_stage: f64,
     throttle_alpha: f64,
     env: Level,
+    mix: AcousticMix,
     level: f64,
     fade: f64,
 }
@@ -80,6 +81,7 @@ impl Live {
             throttle_stage: 0.0,
             throttle_alpha: 1.0 - (-1.0 / (0.0015 * q.rate)).exp(),
             env: Level::default(),
+            mix: AcousticMix::default(),
             level: 4.0,
             fade: 0.0,
         })
@@ -116,7 +118,7 @@ impl Live {
                 }
                 let qt = prof::lap(cat::STROBE, qt);
                 // The FIR is linear. Mix first so only two channels need filtering.
-                let centre = 0.707 * (0.6 * o[2] + 2.0 * o[3]);
+                let centre = 0.707 * (0.65 * o[2] + 1.0 * o[3]);
                 for c in 0..2 {
                     if let Some(v) = self.dec[c].push(o[c] + centre) {
                         stereo[c] = v;
@@ -125,22 +127,23 @@ impl Live {
                 prof::lap(cat::DECIM, qt);
             }
             let qt = prof::now();
-            let [mut l, mut r] = stereo;
+            let [mut l, mut r] = self.mix.process(stereo[0], stereo[1]);
             if !(l.is_finite() && r.is_finite()) {
                 l = 0.0;
                 r = 0.0;
             }
-            // level riding: halve the dynamic range in dB against a slowly adapting loud reference
+            // Gentler level riding (0.32 compression ratio instead of 0.50) preserves real
+            // load/idle dynamic punch while keeping headroom clean before soft saturation.
             let rms = self.env.rms(l, r);
             if rms > self.level {
                 self.level += (rms - self.level) * 0.0005;
             } else {
                 self.level += (rms.max(1.0) - self.level) * 0.000002;
             }
-            let g = (1.0 / (rms.max(0.01 * self.level) / self.level).sqrt()).min(20.0) * 0.28 / self.level;
+            let g = (rms.max(0.015 * self.level) / self.level).powf(-0.28).min(12.0) * 0.25 / self.level;
             self.fade = (self.fade + 1.0 / 2400.0).min(1.0);
-            fr[0] = ((l * g).tanh() * 0.95 * self.fade) as f32;
-            fr[1] = ((r * g).tanh() * 0.95 * self.fade) as f32;
+            fr[0] = (soft_limit(l * g) * self.fade) as f32;
+            fr[1] = (soft_limit(r * g) * self.fade) as f32;
             prof::lap(cat::OUTPUT, qt);
         }
     }
@@ -290,6 +293,10 @@ pub unsafe extern "C" fn es_bake_event(l: *mut Live, out: *mut f32, frames: usiz
         live.sys.set_whistle(0.0);
         for t in &mut live.sys.turbos {
             t.wh_q = 0.0;
+            t.wh_ex = 0.0;
+        }
+        for m in &mut live.sys.machines {
+            m.case_q = 0.0;
         }
     }
     let mut intake = Decim::new(live.k);

@@ -29,6 +29,169 @@ impl Level {
     }
 }
 
+/// Second-order biquad filter (transposed direct form II) at 48 kHz.
+#[derive(Clone, Copy)]
+struct Biquad {
+    b0: f64,
+    b1: f64,
+    b2: f64,
+    a1: f64,
+    a2: f64,
+    z1: f64,
+    z2: f64,
+}
+
+impl Biquad {
+    fn low_shelf(fc: f64, db: f64, q: f64, fs: f64) -> Self {
+        let a = 10f64.powf(db / 40.0);
+        let w0 = 2.0 * std::f64::consts::PI * fc / fs;
+        let (s, c) = w0.sin_cos();
+        let alpha = s / (2.0 * q);
+        let two_sa = 2.0 * a.sqrt() * alpha;
+        let a0 = (a + 1.0) + (a - 1.0) * c + two_sa;
+        Self {
+            b0: a * ((a + 1.0) - (a - 1.0) * c + two_sa) / a0,
+            b1: 2.0 * a * ((a - 1.0) - (a + 1.0) * c) / a0,
+            b2: a * ((a + 1.0) - (a - 1.0) * c - two_sa) / a0,
+            a1: -2.0 * ((a - 1.0) + (a + 1.0) * c) / a0,
+            a2: ((a + 1.0) + (a - 1.0) * c - two_sa) / a0,
+            z1: 0.0,
+            z2: 0.0,
+        }
+    }
+
+    fn high_shelf(fc: f64, db: f64, q: f64, fs: f64) -> Self {
+        let a = 10f64.powf(db / 40.0);
+        let w0 = 2.0 * std::f64::consts::PI * fc / fs;
+        let (s, c) = w0.sin_cos();
+        let alpha = s / (2.0 * q);
+        let two_sa = 2.0 * a.sqrt() * alpha;
+        let a0 = (a + 1.0) - (a - 1.0) * c + two_sa;
+        Self {
+            b0: a * ((a + 1.0) + (a - 1.0) * c + two_sa) / a0,
+            b1: -2.0 * a * ((a - 1.0) + (a + 1.0) * c) / a0,
+            b2: a * ((a + 1.0) + (a - 1.0) * c - two_sa) / a0,
+            a1: 2.0 * ((a - 1.0) - (a + 1.0) * c) / a0,
+            a2: ((a + 1.0) - (a - 1.0) * c - two_sa) / a0,
+            z1: 0.0,
+            z2: 0.0,
+        }
+    }
+
+    fn peaking(fc: f64, db: f64, q: f64, fs: f64) -> Self {
+        let a = 10f64.powf(db / 40.0);
+        let w0 = 2.0 * std::f64::consts::PI * fc / fs;
+        let (s, c) = w0.sin_cos();
+        let alpha = s / (2.0 * q);
+        let a0 = 1.0 + alpha / a;
+        Self {
+            b0: (1.0 + alpha * a) / a0,
+            b1: (-2.0 * c) / a0,
+            b2: (1.0 - alpha * a) / a0,
+            a1: (-2.0 * c) / a0,
+            a2: (1.0 - alpha / a) / a0,
+            z1: 0.0,
+            z2: 0.0,
+        }
+    }
+
+    #[inline]
+    fn run(&mut self, x: f64) -> f64 {
+        let y = self.b0 * x + self.z1;
+        self.z1 = self.b1 * x - self.a1 * y + self.z2;
+        self.z2 = self.b2 * x - self.a2 * y;
+        y
+    }
+}
+
+const FDN_MAX: usize = 1024;
+const FDN_D: [usize; 4] = [149, 271, 439, 659]; // mutually prime: 3.1, 5.6, 9.1, 13.7 ms @ 48 kHz
+
+/// Transparent asymmetric peak limiter: stays linear below the knee to preserve real
+/// engine transient crest factor, then softly rounds peaks with slight positive-crest
+/// asymmetry (even+odd warmth instead of symmetric odd-harmonic tanh buzz).
+#[inline]
+pub fn soft_limit(x: f64) -> f64 {
+    let knee = if x >= 0.0 { 0.74 } else { 0.68 };
+    let ceil = 0.98;
+    let ax = x.abs();
+    if ax <= knee {
+        x
+    } else {
+        let span = ceil - knee;
+        let over = (ax - knee) / span;
+        let shaped = knee + span * over.tanh();
+        if x >= 0.0 { shaped } else { -shaped }
+    }
+}
+
+/// Listening-environment acoustic stage shared by live playback and offline mixes
+/// (runs at 48 kHz; raw stems remain untouched physical pascals).
+/// Models half-space ground bass loading, gentle off-axis balance, and a 4-channel
+/// Hadamard FDN short outdoor/dyno early-reflection diffuser for natural 3D depth
+/// and stereo decorrelation without comb-filter ringing.
+#[derive(Clone)]
+pub struct AcousticMix {
+    low: [Biquad; 2],
+    mid: [Biquad; 2],
+    high: [Biquad; 2],
+    fdn_buf: [[f64; FDN_MAX]; 4],
+    fdn_pos: [usize; 4],
+    fdn_lp: [f64; 4],
+    fdn_a: f64,
+}
+
+impl Default for AcousticMix {
+    fn default() -> Self {
+        let fs = RATE as f64;
+        Self {
+            low: [Biquad::low_shelf(135.0, 2.2, 0.707, fs); 2],
+            mid: [Biquad::peaking(780.0, -1.8, 0.85, fs); 2],
+            high: [Biquad::high_shelf(10_000.0, -0.8, 0.707, fs); 2],
+            fdn_buf: [[0.0; FDN_MAX]; 4],
+            fdn_pos: [0; 4],
+            fdn_lp: [0.0; 4],
+            fdn_a: 1.0 - (-2.0 * std::f64::consts::PI * 2600.0 / fs).exp(),
+        }
+    }
+}
+
+impl AcousticMix {
+    #[inline]
+    pub fn process(&mut self, l: f64, r: f64) -> [f64; 2] {
+        let mask = FDN_MAX - 1;
+        let mut d = [0.0; 4];
+        for i in 0..4 {
+            let rpos = self.fdn_pos[i].wrapping_sub(FDN_D[i]) & mask;
+            let raw = self.fdn_buf[i][rpos];
+            // Air & ground high-frequency damping inside the reflection loop
+            self.fdn_lp[i] += self.fdn_a * (raw - self.fdn_lp[i]);
+            d[i] = self.fdn_lp[i];
+        }
+        // Orthonormal 4x4 Hadamard feedback mixing (RT60 ~ 48 ms, zero metallic ringing)
+        let fb = 0.40 * 0.5;
+        let h0 = fb * (d[0] + d[1] + d[2] + d[3]);
+        let h1 = fb * (d[0] - d[1] + d[2] - d[3]);
+        let h2 = fb * (d[0] + d[1] - d[2] - d[3]);
+        let h3 = fb * (d[0] - d[1] - d[2] + d[3]);
+        let m = 0.5 * (l + r);
+        let s = 0.5 * (l - r);
+        let ins = [l + h0, r + h1, m + 0.5 * s + h2, m - 0.5 * s + h3];
+        for i in 0..4 {
+            self.fdn_buf[i][self.fdn_pos[i]] = ins[i];
+            self.fdn_pos[i] = (self.fdn_pos[i] + 1) & mask;
+        }
+        // Decorrelated stereo early reflections (even single-tailpipe cars gain natural width)
+        let wet_l = 0.125 * (d[0] + 0.72 * d[2] + 0.35 * d[3]);
+        let wet_r = 0.125 * (d[1] - 0.72 * d[3] + 0.35 * d[2]);
+        let wl = l + wet_l;
+        let wr = r + wet_r;
+        let yl = self.high[0].run(self.mid[0].run(self.low[0].run(wl)));
+        let yr = self.high[1].run(self.mid[1].run(self.low[1].run(wr)));
+        [yl, yr]
+    }
+}
+
 pub struct Decim {
     taps: Vec<f64>,
     buf: Vec<f64>,

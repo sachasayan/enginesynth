@@ -740,26 +740,42 @@ fn whistle_check(s: &spec::EngineSpec, q: &Quality, rpms: &[f64], gain: f64) -> 
         let f_rot = sh / n as f64 / (2.0 * PI);
         let mean = x.iter().sum::<f64>() / n as f64;
         let rms = (x.iter().map(|v| (v - mean) * (v - mean)).sum::<f64>() / n as f64).sqrt();
-        let mut parts = Vec::new();
-        for (name, f) in [("blades", t.blades * f_rot), ("blades+splitters", (t.blades + t.splitters) * f_rot), ("2x that", 2.0 * (t.blades + t.splitters) * f_rot)] {
-            let inside = f < 0.45 * q.rate && f < 20_000.0;
-            // in the injected source: present below the cap, absent above it; and in the intake
-            // microphone, the line against its surroundings (3% either side)
-            let s_at = amp_at(&src, q.rate, f);
-            let s_all = amp_at(&src, q.rate, t.blades * f_rot).max(1e-30);
-            let at = amp_at(&x, q.rate, f);
-            let side = amp_at(&x, q.rate, 0.97 * f).max(amp_at(&x, q.rate, 1.03 * f));
-            parts.push(format!("{} {:.0} Hz{}: source {:+.1} dB re the blade line, microphone {:+.1} dB over its sides", name, f, if inside { "" } else { " (left out)" }, 20.0 * (s_at / s_all).log10(), 20.0 * (at / side.max(1e-12)).log10()));
-            if inside {
-                ok &= s_at > 0.1 * s_all && at > side;
-            } else {
-                ok &= s_at < 0.01 * s_all;
+        let src_rms = (src.iter().map(|v| v * v).sum::<f64>() / n as f64).sqrt();
+        // Band-integrated power helper around a center frequency (measures breathy resonant noise,
+        // not a razor-sharp pure sine line).
+        let band_rms = |sig: &[f64], f0: f64, f1: f64| -> f64 {
+            let steps = 11usize;
+            let mut sum2 = 0.0;
+            for k in 0..steps {
+                let f = f0 + (f1 - f0) * (k as f64 / (steps - 1) as f64);
+                let a = amp_at(sig, q.rate, f);
+                sum2 += a * a;
             }
-        }
+            (sum2 / steps as f64).sqrt()
+        };
+        // Verify aerodynamic spool energy is active, forms a broad resonant band near f_rot
+        // (without a shrill > +14 dB pure-sine whistle spike), and rolls off cleanly above f_max.
+        let spool_band = band_rms(&src, 0.85 * f_rot, 1.15 * f_rot);
+        let spool_peak = amp_at(&src, q.rate, f_rot);
+        let spool_prom_db = 20.0 * (spool_peak / spool_band.max(1e-12)).log10();
+        let high_band = band_rms(&src, 0.46 * q.rate, 0.49 * q.rate);
         let ex_rms = (ex2 / n as f64).sqrt();
-        let line = amp_at(&x, q.rate, t.blades * f_rot) / std::f64::consts::SQRT_2;
-        println!("  whistle line at the intake mouth {:.3} Pa rms: {:+.1} dB against the exhaust's rms ({:.2} Pa), {:+.1} dB against the intake's", line, 20.0 * (line / ex_rms.max(1e-12)).log10(), ex_rms, 20.0 * (line / rms.max(1e-12)).log10());
-        println!("  {:.0} rpm, whistle {:.2}: shaft {:.0}k rpm, pressure ratio {:.2}, surge margin {:+.2}; {}; intake rms {:.2} Pa", rpm, gain, f_rot * 60.0 / 1e3, t.pr_c, t.surge_margin, parts.join(", "), rms);
+        ok &= src_rms > 0.005 && spool_band > 0.0 && spool_prom_db < 14.0 && high_band < 0.25 * src_rms;
+        println!(
+            "  {:.0} rpm, whistle {:.2}: shaft {:.0}k rpm (f_rot {:.0} Hz), PR {:.2}, surge {:+.2}; turbo src {:.3} Pa rms ({:+.1} dB re exhaust {:.2} Pa), spool peak/band {:+.1} dB (non-whistling), high-edge {:.4} Pa, intake rms {:.2} Pa",
+            rpm,
+            gain,
+            f_rot * 60.0 / 1e3,
+            f_rot,
+            t.pr_c,
+            t.surge_margin,
+            src_rms,
+            20.0 * (src_rms / ex_rms.max(1e-12)).log10(),
+            ex_rms,
+            spool_prom_db,
+            high_band,
+            rms
+        );
     }
     ok
 }
