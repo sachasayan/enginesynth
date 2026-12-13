@@ -4,7 +4,7 @@ Engine Synthesizer makes engine sound by simulating the gas inside an engine. It
 
 It runs as a command-line program, as a WebAssembly module in a browser (playable at <https://joeljohnson.com/enginesynth/>), and through an offline video renderer that draws the simulated engine with its pipes coloured by gas pressure.
 
-The library holds 86 engines: 60 modelled on real engines from public data, and 26 generic engines of typical proportions. 77 are four-stroke piston engines, 5 two-strokes and 4 Wankel rotaries; 7 are supercharged or turbocharged; 59 carry the vehicle they came in, for Drive. `engsim list` prints them.
+The library holds 90 engines. Of these, 64 are modelled on real engines from public data and 26 are generic. There are 81 four-stroke piston engines, 5 two-strokes and 4 Wankel rotaries. Ten engines are supercharged or turbocharged, and 63 include their original vehicle for Drive. Run `engsim list` to see them all.
 
 Contents: [How the sound is made](#how-the-sound-is-made) · [Code layout](#code-layout) · [Building and running](#building-and-running) · [Engine definitions](#engine-definitions) · [Accuracy against published figures](#accuracy-against-published-figures) · [Limitations](#limitations) · [Credits](#credits) · [License](#license)
 
@@ -186,9 +186,20 @@ An engine is a JSON file of geometry and timing: bore, stroke, rod length, compr
 
 **Sourcing rule.** A definition models a real engine only if public sources give at least its bore, stroke, compression ratio, layout and firing pattern. Every number taken from a source is traced to it: the URL is in the definition's `sources` and in its research file in `engines/research/`, which records where each value was read and what could not be found. Every other number is an estimate and is listed as one in the definition's `notes`. To bring simulated output near the published figures, only estimated fields are tuned; a sourced number is never changed to make the output fit. Engines without enough public data are kept as generic engines and labelled as such.
 
+### Rally Positano
+
+Search **Rally Positano** in the engine library to see these four cars together. Each game name also works as a search alias. The presets use historical engine specifications, so the displacement and rev range can differ from the game. For example, the Peugeot uses the 1,775 cc competition engine. See the research records for source conflicts and estimates.
+
+| Game car | Historical engine and research | Preset |
+|---|---|---|
+| Costiera 205 | [Peugeot 205 Turbo 16 Evo 2](engines/research/peugeot_205_t16_evo2.json) | `peugeot_205_t16_evo2` |
+| Amalfi 037 | [Lancia Rally 037 Evo 2](engines/research/lancia_037_evo2.json) | `lancia_037_evo2` |
+| Brennero S1 | [Audi Sport quattro S1 E2](engines/research/audi_sport_quattro_s1_e2.json) | `audi_sport_quattro_s1_e2` |
+| Tirrena RS | [Porsche 911 Carrera RS 3.0](engines/research/porsche_911_77_rs.json) | `porsche_911_77_rs` |
+
 ## Accuracy against published figures
 
-[Full validation results](engines/VALIDATION.md) come from `engsim validate --write`. This runs the grid at 96 kHz at each definition’s published peak-torque and peak-power speeds. Of the 58 engines with reference points, 45 are within 5% on every available point and 55 within 10%, using the rounded errors below. The largest power shortfalls are 19% on the Kawasaki H2 750, 15% on the Yamaha R1 and 14% on the Ducati Desmosedici Stradale. The browser’s Heavy mode also uses 96 kHz but solves some pipes along characteristics.
+[Full validation results](engines/VALIDATION.md) come from `engsim validate --write`. This runs the grid at 96 kHz at each definition’s published peak-torque and peak-power speeds. Of the 62 engines with reference points, 49 are within 5% on every available point and 59 within 10%, using the rounded errors below. The largest power shortfalls are 19% on the Kawasaki H2 750, 15% on the Yamaha R1 and 14% on the Ducati Desmosedici Stradale. The browser’s Heavy mode also uses 96 kHz but solves some pipes along characteristics.
 
 | Engine | Modelled on | Torque: simulated vs published | Power: simulated vs published |
 |---|---|---|---|
@@ -204,10 +215,13 @@ An engine is a JSON file of geometry and timing: bore, stroke, rod length, compr
 | `honda_f20c` | Honda F20C, Honda S2000 AP1, Japanese specification (11.7:1) as launched in 1999 | 215 vs 218 N·m at 7500 rpm (-2%) | 182 vs 184 kW at 8300 rpm (-1%) |
 | `honda_k20a` | Honda K20A, Integra TYPE R (DC5), Japanese specification (11.5:1), 2001-2004 | 204 vs 206 N·m at 7000 rpm (-1%) | 161 vs 162 kW at 8000 rpm (-1%) |
 | `honda_k20c1` | Honda K20C1 2.0 L DOHC VTEC turbocharged inline-four, Civic Type R (FK8), US specification, 2017-2021 | 401 vs 400 N·m at 3500 rpm (+0%) | 237 vs 228 kW at 6500 rpm (+4%) |
+| `peugeot_205_t16_evo2` | Peugeot 205 Turbo 16 Evolution 2, XU8T, 1985–86 | 485 vs 490 N·m at 5000 rpm (-1%) | 329 vs 316 kW at 7500 rpm (+4%) |
+| `lancia_037_evo2` | Lancia Rally 037 Evoluzione 2, Abarth Volumex R18, 1984–85 | 324 vs 320 N·m at 5500 rpm (+1%) | 241 vs 242 kW at 8000 rpm (-1%) |
 | `porsche_944s_m44_40` | Porsche M44/40 2.5 L 16-valve inline-four, 944 S, 1987-1988 | 234 vs 230 N·m at 4300 rpm (+2%) | 138 vs 140 kW at 6000 rpm (-1%) |
 | `bmw_s14b23` | BMW S14B23 with catalytic converter, E30 M3, 1986-1989 (195 PS) | 227 vs 230 N·m at 4750 rpm (-1%) | 142 vs 143 kW at 6750 rpm (-1%) |
 | `vw_07k_25_cbta` | Volkswagen 2.5 L inline-five, engine code CBTA/CBUA (07K), 2008-2014 | 247 vs 240 N·m at 4250 rpm (+3%) | 124 vs 125 kW at 5700 rpm (-1%) |
 | `audi_rr_20v_turbo` | Audi RR 2.2 L DOHC 20-valve turbocharged inline-five, Audi quattro 20V (Ur-quattro), 1989-1991 | 310 vs 309 N·m at 1950 rpm (+0%) | 163 vs 162 kW at 5900 rpm (+1%) |
+| `audi_sport_quattro_s1_e2` | Audi Sport quattro S1 E2, 1985 rally specification (350 kW) | 465 vs 480 N·m at 5500 rpm (-3%) | 344 vs 350 kW at 7500 rpm (-2%) |
 | `bmw_s54b32` | BMW S54B32, E46 M3, 2000-2006 | 368 vs 365 N·m at 4900 rpm (+1%) | 250 vs 252 kW at 7900 rpm (-1%) |
 | `toyota_2jz_ge` | Toyota 2JZ-GE without VVT-i, 1991-1997 (Supra, Aristo/GS 300, SC 300) | 298 vs 279 N·m at 4800 rpm (+7%) | 154 vs 162 kW at 5800 rpm (-5%) |
 | `buick_320_straight8` | Buick 320 cu in Fireball straight-eight, Series 70 Roadmaster, 1950 Dynaflow rating | 362 vs 380 N·m at 2000 rpm (-5%) | 117 vs 113 kW at 3600 rpm (+3%) |
@@ -224,6 +238,7 @@ An engine is a JSON file of geometry and timing: bore, stroke, rod length, compr
 | `citroen_2cv_602` | Citroën flat-twin type M 28/1, plate A 06/635, 602 cc (74 x 70 mm, 8.5:1, 29 ch DIN at 5750 rpm, two-stage Solex 26/35 CSIC), 2CV 6 September 1978 to July 1990 | 41 vs 39 N·m at 3500 rpm (+4%) | 22 vs 21 kW at 5750 rpm (+2%) |
 | `porsche_m97_21` | Porsche M97.21 3.4 L flat-six, 987 Cayman S 2006-2008 and Boxster S 2007-2008 | 345 vs 340 N·m at 4400 rpm (+1%) | 217 vs 217 kW at 6250 rpm (+0%) |
 | `porsche_m96_76` | Porsche M96/76 3.6 L flat-six, 996 GT3 Mk I, 1999-2001 | 394 vs 370 N·m at 5000 rpm (+6%) | 260 vs 265 kW at 7200 rpm (-2%) |
+| `porsche_911_77_rs` | Porsche 911 Carrera RS 3.0, type 911/77, 1974 | 283 vs 275 N·m at 5000 rpm (+3%) | 170 vs 172 kW at 6200 rpm (-1%) |
 | `porsche_930_60` | Porsche 930/60 3.3 L turbocharged flat-six, 911 Turbo 3.3 (930), 1978 model year, rest of world | 419 vs 412 N·m at 4000 rpm (+2%) | 232 vs 221 kW at 5500 rpm (+5%) |
 | `ford_voodoo_52` | Ford 5.2 L "Voodoo" V8, Shelby GT350 (2015-2020) | 587 vs 582 N·m at 4750 rpm (+1%) | 399 vs 392 kW at 7500 rpm (+2%) |
 | `maserati_f136s_42` | Maserati F136 S 4.2 L V8, Quattroporte V DuoSelect, 2004-2008 | 452 vs 451 N·m at 4500 rpm (+0%) | 290 vs 294 kW at 7000 rpm (-1%) |

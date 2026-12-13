@@ -1,0 +1,128 @@
+{
+  "name": "peugeot_205_t16_evo2",
+  "label": "Peugeot 205 Turbo 16 Evo 2 · 1.8 L turbo inline-four",
+  "generic": false,
+  "family": "inline-four",
+  "based_on": "Peugeot 205 Turbo 16 Evolution 2, XU8T, 1985–86",
+  "layout": "inline",
+  "bore": 0.083,
+  "stroke": 0.082,
+  "rod": 0.143,
+  "cr": 7,
+  "firing": [
+    0,
+    540,
+    180,
+    360
+  ],
+  "in_valves": 2,
+  "ex_valves": 2,
+  "cam": {
+    "at_lift": 0.001,
+    "ivo": 8,
+    "ivc": 44,
+    "evo": 48,
+    "evc": 6,
+    "in_lift": 0.0106,
+    "ex_lift": 0.01
+  },
+  "runner_len": 0.335,
+  "primary_len": [
+    0.29,
+    0.2,
+    0.18,
+    0.27
+  ],
+  "redline": 8100,
+  "idle": 1100,
+  "boost": {
+    "kind": "turbo",
+    "induction": "turbocharged (Garrett T31), intercooled",
+    "boost_bar": 2.5,
+    "intercooler": {
+      "effectiveness": 0.76
+    },
+    "turbo": {
+      "match_rpm": 4900,
+      "boost_control": true,
+      "wg_d": 0.042,
+      "wg_crack_bar": 1.7000000000000002,
+      "wg_span_bar": 0.42,
+      "scroll": "single",
+      "bov": "vent",
+      "whistle": 1,
+      "surge_ratio": 2.5,
+      "choke_ratio": 1.65,
+      "charge_pipes": [
+        [
+          0.55,
+          0.068
+        ],
+        [
+          0.57,
+          0.066
+        ]
+      ],
+      "d2": 0.07595,
+      "blades": 7,
+      "splitters": 7,
+      "turbine_d": 0.06495,
+      "phi_d": 0.075
+    }
+  },
+  "primary_d": 0.037,
+  "secondary_d": 0.074,
+  "mid_d": 0.074,
+  "tail_d": 0.074,
+  "mid_len": 0.45,
+  "muffler_len": 0.18,
+  "tail_len": 0.23,
+  "throttle_d": 0.062,
+  "published": {
+    "power_kw": 316.3,
+    "power_rpm": 7500,
+    "torque_nm": 490,
+    "torque_rpm": 5000
+  },
+  "vehicle": {
+    "name": "Peugeot 205 Turbo 16 Evo 2 (1985)",
+    "kind": "race car",
+    "curb_kg": 910,
+    "gear_count": 5,
+    "driven": "all",
+    "gears": [
+      2.88,
+      2.04,
+      1.58,
+      1.27,
+      1.04
+    ],
+    "final_drive": 4.85,
+    "wheel_radius_m": 0.32,
+    "notes": "Race weight, permanent four-wheel drive and five speeds. The close-ratio set, final drive and tyre radius are estimates for stage use."
+  },
+  "heat_q": 2390000,
+  "sources": [
+    {
+      "url": "https://www.juwra.com/peugeot_205t16e2.html",
+      "what": "World Rally Archive Evo 2 technical table, including compression, bore, stroke and race weight."
+    },
+    {
+      "url": "https://www.205d.com/hist/205t16.htm",
+      "what": "205 specialist comparison of road, evolution, Evolution 2 and Grand Raid versions, including XU8T specifications and power speed."
+    },
+    {
+      "url": "https://www.peugeot205.pl/katalog/25lat205GTI.pdf#page=11",
+      "what": "Peugeot anniversary dossier, Evolution II boost, power and torque in the rally history section."
+    },
+    {
+      "url": "https://historicdb.fia.com/sites/default/files/car_attachment/1611151201/homologation_form_number_262_group_b.pdf#page=69",
+      "what": "FIA B-262 Garrett T31 extension. Wheel dimensions C and blade counts from the homologation drawing."
+    },
+    {
+      "url": "https://www.peugeot205.pl/pdf/p205haynes.pdf#page=33",
+      "what": "Haynes 205 manual chapter 2B lists XU-family ignition sequence and numbering. This is family evidence only."
+    }
+  ],
+  "notes": "The XU family firing order is assumed for the XU8T. The anniversary dossier places peak torque at 5000 rpm, while 205d lists 5500. The quoted 2.5 bar is treated as gauge pressure. The homologated compressor and turbine sizes and seven plus seven blades are used. Estimated rod length, valve sizes, compressor map, rotor inertia, turbine area, wastegate and control, vent on lift, shaft whistle, charge pipes and intercooler. No works anti-lag strategy is simulated. Estimated throughout unless documented in the research record: idle and rev limit, cam timing and lift, throttle and induction geometry, runner and exhaust dimensions, collector and silencer geometry, rotational inertia, friction, heat release and burn duration. Gas flow and radiation use the standard simulator approximations."
+}

@@ -1,0 +1,302 @@
+{
+  "id": "lancia_037_evo2",
+  "name": "Lancia Rally 037 Evoluzione 2, Abarth Volumex R18, 1984–85",
+  "induction": "supercharged (Abarth Volumex R18)",
+  "summary": "Four even combustion pulses per two revolutions accompany the mechanically driven two-lobe Roots compressor.",
+  "fields": {
+    "cylinders": {
+      "value": 4,
+      "unit": "",
+      "source": "https://tech-racingcars.wikidot.com/lancia-rally-037-evo"
+    },
+    "layout": {
+      "value": "inline",
+      "unit": "",
+      "source": "https://tech-racingcars.wikidot.com/lancia-rally-037-evo"
+    },
+    "bore_mm": {
+      "value": 85.0,
+      "unit": "mm",
+      "source": "https://tech-racingcars.wikidot.com/lancia-rally-037-evo"
+    },
+    "stroke_mm": {
+      "value": 93.0,
+      "unit": "mm",
+      "source": "https://tech-racingcars.wikidot.com/lancia-rally-037-evo"
+    },
+    "displacement_cc": {
+      "value": 2111,
+      "unit": "cc",
+      "source": "https://tech-racingcars.wikidot.com/lancia-rally-037-evo"
+    },
+    "compression_ratio": {
+      "value": 9,
+      "unit": "",
+      "source": "https://tech-racingcars.wikidot.com/lancia-rally-037-evo"
+    },
+    "firing_order": {
+      "value": [
+        1,
+        3,
+        4,
+        2
+      ],
+      "unit": "",
+      "source": "https://tech-racingcars.wikidot.com/lancia-rally-037-evo",
+      "note": "Inline cylinder sequence, numbered from one end."
+    },
+    "valves_per_cylinder": {
+      "value": 4,
+      "unit": "",
+      "source": "https://tech-racingcars.wikidot.com/lancia-rally-037-evo"
+    },
+    "peak_power_kw": {
+      "value": 242.4,
+      "unit": "kW",
+      "source": "https://tech-racingcars.wikidot.com/lancia-rally-037-evo",
+      "note": "325 HP treated as mechanical horsepower."
+    },
+    "peak_power_rpm": {
+      "value": 8000,
+      "unit": "rpm",
+      "source": "https://tech-racingcars.wikidot.com/lancia-rally-037-evo"
+    },
+    "peak_torque_nm": {
+      "value": 320,
+      "unit": "N·m",
+      "source": "https://tech-racingcars.wikidot.com/lancia-rally-037-evo"
+    },
+    "peak_torque_rpm": {
+      "value": 5500,
+      "unit": "rpm",
+      "source": "https://tech-racingcars.wikidot.com/lancia-rally-037-evo"
+    },
+    "rod_length_mm": {
+      "value": 145,
+      "unit": "mm",
+      "source": "https://tech-racingcars.wikidot.com/lancia-rally-037-evo"
+    },
+    "intake_valve_dia_mm": {
+      "value": 34.5,
+      "unit": "mm",
+      "source": "https://www.lanciarally037.com/e-corsadati.htm"
+    },
+    "exhaust_valve_dia_mm": {
+      "value": 28,
+      "unit": "mm",
+      "source": "https://www.lanciarally037.com/e-corsadati.htm"
+    },
+    "rotors": {
+      "value": 2,
+      "unit": "",
+      "source": "https://www.kitsdefibra.com/pdf/ficha-homologacion-fia-lancia-037-rally-grupo-b-numero-210.pdf#page=62"
+    },
+    "lobes_per_rotor": {
+      "value": 2,
+      "unit": "",
+      "source": "https://www.kitsdefibra.com/pdf/ficha-homologacion-fia-lancia-037-rally-grupo-b-numero-210.pdf#page=62"
+    },
+    "boost_bar": {
+      "value": 1,
+      "unit": "bar",
+      "source": "https://www.lanciarally037.com/e-corsadati.htm",
+      "note": "Maximum reported gauge boost."
+    },
+    "intake_lift_mm": {
+      "value": null,
+      "unit": "",
+      "source": null,
+      "note": "No reliable specification located for this version."
+    },
+    "exhaust_lift_mm": {
+      "value": null,
+      "unit": "",
+      "source": null,
+      "note": "No reliable specification located for this version."
+    },
+    "intake_duration_deg": {
+      "value": null,
+      "unit": "",
+      "source": null,
+      "note": "No reliable specification located for this version."
+    },
+    "exhaust_duration_deg": {
+      "value": null,
+      "unit": "",
+      "source": null,
+      "note": "No reliable specification located for this version."
+    },
+    "ivo_btdc": {
+      "value": null,
+      "unit": "",
+      "source": null,
+      "note": "No reliable specification located for this version."
+    },
+    "ivc_abdc": {
+      "value": null,
+      "unit": "",
+      "source": null,
+      "note": "No reliable specification located for this version."
+    },
+    "evo_bbdc": {
+      "value": null,
+      "unit": "",
+      "source": null,
+      "note": "No reliable specification located for this version."
+    },
+    "evc_atdc": {
+      "value": null,
+      "unit": "",
+      "source": null,
+      "note": "No reliable specification located for this version."
+    },
+    "redline_rpm": {
+      "value": null,
+      "unit": "",
+      "source": null,
+      "note": "No reliable specification located for this version."
+    },
+    "idle_rpm": {
+      "value": null,
+      "unit": "",
+      "source": null,
+      "note": "No reliable specification located for this version."
+    },
+    "runner_length_mm": {
+      "value": null,
+      "unit": "",
+      "source": null,
+      "note": "No reliable specification located for this version."
+    },
+    "runner_dia_mm": {
+      "value": null,
+      "unit": "",
+      "source": null,
+      "note": "No reliable specification located for this version."
+    },
+    "throttle_dia_mm": {
+      "value": null,
+      "unit": "",
+      "source": null,
+      "note": "No reliable specification located for this version."
+    },
+    "primary_dia_mm": {
+      "value": null,
+      "unit": "",
+      "source": null,
+      "note": "No reliable specification located for this version."
+    },
+    "primary_length_mm": {
+      "value": null,
+      "unit": "",
+      "source": null,
+      "note": "No reliable specification located for this version."
+    },
+    "exhaust_pipe_dia_mm": {
+      "value": null,
+      "unit": "",
+      "source": null,
+      "note": "No reliable specification located for this version."
+    }
+  },
+  "missing": [
+    "intake_lift_mm",
+    "exhaust_lift_mm",
+    "intake_duration_deg",
+    "exhaust_duration_deg",
+    "ivo_btdc",
+    "ivc_abdc",
+    "evo_bbdc",
+    "evc_atdc",
+    "redline_rpm",
+    "idle_rpm",
+    "runner_length_mm",
+    "runner_dia_mm",
+    "throttle_dia_mm",
+    "primary_dia_mm",
+    "primary_length_mm",
+    "exhaust_pipe_dia_mm"
+  ],
+  "vehicle": {
+    "name": {
+      "value": "Lancia Rally 037 Evo 2 (1984)",
+      "unit": "",
+      "source": "https://www.lanciarally037.com/e-corsadati.htm"
+    },
+    "kind": {
+      "value": "race car",
+      "unit": "",
+      "source": "https://www.lanciarally037.com/e-corsadati.htm"
+    },
+    "curb_kg": {
+      "value": 980,
+      "unit": "kg",
+      "source": "https://www.lanciarally037.com/e-corsadati.htm",
+      "note": "Race mass. One close-ratio five-speed and one optional final drive from Racing Cars. Estimated rolling radius."
+    },
+    "gear_count": {
+      "value": 5,
+      "unit": "",
+      "source": "https://www.lanciarally037.com/e-corsadati.htm"
+    },
+    "driven": {
+      "value": "rear",
+      "unit": "",
+      "source": "https://www.lanciarally037.com/e-corsadati.htm"
+    },
+    "gears": {
+      "value": [
+        2.308,
+        1.611,
+        1.3,
+        1.125,
+        1
+      ],
+      "unit": "",
+      "source": "https://tech-racingcars.wikidot.com/lancia-rally-037-evo"
+    },
+    "final_drive": {
+      "value": 5.625,
+      "unit": "",
+      "source": "https://tech-racingcars.wikidot.com/lancia-rally-037-evo"
+    },
+    "wheel_radius_m": {
+      "value": null,
+      "unit": "",
+      "source": null,
+      "note": "No reliable specification located for this version."
+    },
+    "tyre": {
+      "value": null,
+      "unit": "",
+      "source": null,
+      "note": "No reliable specification located for this version."
+    },
+    "cda_m2": {
+      "value": null,
+      "unit": "",
+      "source": null,
+      "note": "No reliable specification located for this version."
+    },
+    "top_speed_kmh": {
+      "value": null,
+      "unit": "",
+      "source": null,
+      "note": "No reliable specification located for this version."
+    }
+  },
+  "sources": [
+    {
+      "url": "https://tech-racingcars.wikidot.com/lancia-rally-037-evo",
+      "what": "Racing Cars competition specification for the long-stroke Evoluzione. Includes ignition, connecting rods, gear sets and engine ratings."
+    },
+    {
+      "url": "https://www.lanciarally037.com/e-corsadati.htm",
+      "what": "037 specialist race data. Separates Evo II geometry and maximum boost from the earlier two-litre car."
+    },
+    {
+      "url": "https://www.kitsdefibra.com/pdf/ficha-homologacion-fia-lancia-037-rally-grupo-b-numero-210.pdf#page=62",
+      "what": "FIA B-210 extension 06/01 ET, Abarth R18 rotor drawings and drive details, via a scan mirror."
+    }
+  ]
+}

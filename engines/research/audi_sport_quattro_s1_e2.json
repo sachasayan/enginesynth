@@ -1,0 +1,301 @@
+{
+  "id": "audi_sport_quattro_s1_e2",
+  "name": "Audi Sport quattro S1 E2, 1985 rally specification (350 kW)",
+  "induction": "turbocharged (KKK K27), intercooled",
+  "summary": "The five evenly spaced firings and large K27 shape the exhaust rhythm and boost response.",
+  "fields": {
+    "cylinders": {
+      "value": 5,
+      "unit": "",
+      "source": "https://pildid.audiclub.ee/s-audid/Teised_mudelid/SQ/Audi%20Sport%20Quattro%20S1%20%281985%29%20-%20Racing%20Cars.pdf#page=1"
+    },
+    "layout": {
+      "value": "inline",
+      "unit": "",
+      "source": "https://pildid.audiclub.ee/s-audid/Teised_mudelid/SQ/Audi%20Sport%20Quattro%20S1%20%281985%29%20-%20Racing%20Cars.pdf#page=1"
+    },
+    "bore_mm": {
+      "value": 79.51,
+      "unit": "mm",
+      "source": "https://pildid.audiclub.ee/s-audid/Teised_mudelid/SQ/Audi%20Sport%20Quattro%20S1%20%281985%29%20-%20Racing%20Cars.pdf#page=1"
+    },
+    "stroke_mm": {
+      "value": 85.0,
+      "unit": "mm",
+      "source": "https://pildid.audiclub.ee/s-audid/Teised_mudelid/SQ/Audi%20Sport%20Quattro%20S1%20%281985%29%20-%20Racing%20Cars.pdf#page=1"
+    },
+    "displacement_cc": {
+      "value": 2110,
+      "unit": "cc",
+      "source": "https://pildid.audiclub.ee/s-audid/Teised_mudelid/SQ/Audi%20Sport%20Quattro%20S1%20%281985%29%20-%20Racing%20Cars.pdf#page=1"
+    },
+    "compression_ratio": {
+      "value": 7.5,
+      "unit": "",
+      "source": "https://pildid.audiclub.ee/s-audid/Teised_mudelid/SQ/Audi%20Sport%20Quattro%20S1%20%281985%29%20-%20Racing%20Cars.pdf#page=1"
+    },
+    "firing_order": {
+      "value": [
+        1,
+        2,
+        4,
+        5,
+        3
+      ],
+      "unit": "",
+      "source": "https://pildid.audiclub.ee/s-audid/Teised_mudelid/SQ/Audi%20Sport%20Quattro%20S1%20%281985%29%20-%20Racing%20Cars.pdf#page=1",
+      "note": "Inline cylinder sequence, numbered from one end."
+    },
+    "valves_per_cylinder": {
+      "value": 4,
+      "unit": "",
+      "source": "https://pildid.audiclub.ee/s-audid/Teised_mudelid/SQ/Audi%20Sport%20Quattro%20S1%20%281985%29%20-%20Racing%20Cars.pdf#page=1"
+    },
+    "peak_power_kw": {
+      "value": 350,
+      "unit": "kW",
+      "source": "https://www.classicdriver.com/de/article/audi-sport-quattro-s1"
+    },
+    "peak_power_rpm": {
+      "value": 7500,
+      "unit": "rpm",
+      "source": "https://www.classicdriver.com/de/article/audi-sport-quattro-s1"
+    },
+    "peak_torque_nm": {
+      "value": 480,
+      "unit": "N·m",
+      "source": "https://www.classicdriver.com/de/article/audi-sport-quattro-s1"
+    },
+    "peak_torque_rpm": {
+      "value": 5500,
+      "unit": "rpm",
+      "source": "https://www.classicdriver.com/de/article/audi-sport-quattro-s1"
+    },
+    "rod_length_mm": {
+      "value": 144,
+      "unit": "mm",
+      "source": "https://pildid.audiclub.ee/s-audid/Teised_mudelid/SQ/Audi%20Sport%20Quattro%20S1%20%281985%29%20-%20Racing%20Cars.pdf#page=1"
+    },
+    "intake_valve_dia_mm": {
+      "value": 32.2,
+      "unit": "mm",
+      "source": "https://pildid.audiclub.ee/s-audid/Teised_mudelid/SQ/Audi%20Sport%20Quattro%20S1%20%281985%29%20-%20Racing%20Cars.pdf#page=1"
+    },
+    "exhaust_valve_dia_mm": {
+      "value": 28.2,
+      "unit": "mm",
+      "source": "https://pildid.audiclub.ee/s-audid/Teised_mudelid/SQ/Audi%20Sport%20Quattro%20S1%20%281985%29%20-%20Racing%20Cars.pdf#page=1"
+    },
+    "turbine_diameter_mm": {
+      "value": 76.2,
+      "unit": "mm",
+      "source": "https://pildid.audiclub.ee/s-audid/Teised_mudelid/SQ/Audi%20Sport%20Quattro%20S1%20%281985%29%20-%20Racing%20Cars.pdf#page=1"
+    },
+    "compressor_diameter_mm": {
+      "value": 87,
+      "unit": "mm",
+      "source": "https://pildid.audiclub.ee/s-audid/Teised_mudelid/SQ/Audi%20Sport%20Quattro%20S1%20%281985%29%20-%20Racing%20Cars.pdf#page=1"
+    },
+    "intake_lift_mm": {
+      "value": null,
+      "unit": "",
+      "source": null,
+      "note": "No reliable specification located for this version."
+    },
+    "exhaust_lift_mm": {
+      "value": null,
+      "unit": "",
+      "source": null,
+      "note": "No reliable specification located for this version."
+    },
+    "intake_duration_deg": {
+      "value": null,
+      "unit": "",
+      "source": null,
+      "note": "No reliable specification located for this version."
+    },
+    "exhaust_duration_deg": {
+      "value": null,
+      "unit": "",
+      "source": null,
+      "note": "No reliable specification located for this version."
+    },
+    "ivo_btdc": {
+      "value": null,
+      "unit": "",
+      "source": null,
+      "note": "No reliable specification located for this version."
+    },
+    "ivc_abdc": {
+      "value": null,
+      "unit": "",
+      "source": null,
+      "note": "No reliable specification located for this version."
+    },
+    "evo_bbdc": {
+      "value": null,
+      "unit": "",
+      "source": null,
+      "note": "No reliable specification located for this version."
+    },
+    "evc_atdc": {
+      "value": null,
+      "unit": "",
+      "source": null,
+      "note": "No reliable specification located for this version."
+    },
+    "redline_rpm": {
+      "value": null,
+      "unit": "",
+      "source": null,
+      "note": "No reliable specification located for this version."
+    },
+    "idle_rpm": {
+      "value": null,
+      "unit": "",
+      "source": null,
+      "note": "No reliable specification located for this version."
+    },
+    "runner_length_mm": {
+      "value": null,
+      "unit": "",
+      "source": null,
+      "note": "No reliable specification located for this version."
+    },
+    "runner_dia_mm": {
+      "value": null,
+      "unit": "",
+      "source": null,
+      "note": "No reliable specification located for this version."
+    },
+    "throttle_dia_mm": {
+      "value": null,
+      "unit": "",
+      "source": null,
+      "note": "No reliable specification located for this version."
+    },
+    "primary_dia_mm": {
+      "value": null,
+      "unit": "",
+      "source": null,
+      "note": "No reliable specification located for this version."
+    },
+    "primary_length_mm": {
+      "value": null,
+      "unit": "",
+      "source": null,
+      "note": "No reliable specification located for this version."
+    },
+    "exhaust_pipe_dia_mm": {
+      "value": null,
+      "unit": "",
+      "source": null,
+      "note": "No reliable specification located for this version."
+    }
+  },
+  "missing": [
+    "intake_lift_mm",
+    "exhaust_lift_mm",
+    "intake_duration_deg",
+    "exhaust_duration_deg",
+    "ivo_btdc",
+    "ivc_abdc",
+    "evo_bbdc",
+    "evc_atdc",
+    "redline_rpm",
+    "idle_rpm",
+    "runner_length_mm",
+    "runner_dia_mm",
+    "throttle_dia_mm",
+    "primary_dia_mm",
+    "primary_length_mm",
+    "exhaust_pipe_dia_mm"
+  ],
+  "vehicle": {
+    "name": {
+      "value": "Audi Sport quattro S1 E2 (1985)",
+      "unit": "",
+      "source": "https://pildid.audiclub.ee/s-audid/Teised_mudelid/SQ/Audi%20Sport%20Quattro%20S1%20%281985%29%20-%20Racing%20Cars.pdf#page=1"
+    },
+    "kind": {
+      "value": "race car",
+      "unit": "",
+      "source": "https://pildid.audiclub.ee/s-audid/Teised_mudelid/SQ/Audi%20Sport%20Quattro%20S1%20%281985%29%20-%20Racing%20Cars.pdf#page=1"
+    },
+    "curb_kg": {
+      "value": 1090,
+      "unit": "kg",
+      "source": "https://pildid.audiclub.ee/s-audid/Teised_mudelid/SQ/Audi%20Sport%20Quattro%20S1%20%281985%29%20-%20Racing%20Cars.pdf#page=1",
+      "note": "Reported rally weight. One six-speed gear set and an available final drive, with estimated tyre radius. Conventional shifts approximate the competition gearbox."
+    },
+    "gear_count": {
+      "value": 6,
+      "unit": "",
+      "source": "https://pildid.audiclub.ee/s-audid/Teised_mudelid/SQ/Audi%20Sport%20Quattro%20S1%20%281985%29%20-%20Racing%20Cars.pdf#page=1"
+    },
+    "driven": {
+      "value": "all",
+      "unit": "",
+      "source": "https://pildid.audiclub.ee/s-audid/Teised_mudelid/SQ/Audi%20Sport%20Quattro%20S1%20%281985%29%20-%20Racing%20Cars.pdf#page=1"
+    },
+    "gears": {
+      "value": [
+        3.5,
+        2.273,
+        1.706,
+        1.318,
+        1.04,
+        0.889
+      ],
+      "unit": "",
+      "source": "https://pildid.audiclub.ee/s-audid/Teised_mudelid/SQ/Audi%20Sport%20Quattro%20S1%20%281985%29%20-%20Racing%20Cars.pdf#page=1"
+    },
+    "final_drive": {
+      "value": 4.625,
+      "unit": "",
+      "source": "https://pildid.audiclub.ee/s-audid/Teised_mudelid/SQ/Audi%20Sport%20Quattro%20S1%20%281985%29%20-%20Racing%20Cars.pdf#page=1"
+    },
+    "wheel_radius_m": {
+      "value": null,
+      "unit": "",
+      "source": null,
+      "note": "No reliable specification located for this version."
+    },
+    "tyre": {
+      "value": null,
+      "unit": "",
+      "source": null,
+      "note": "No reliable specification located for this version."
+    },
+    "cda_m2": {
+      "value": null,
+      "unit": "",
+      "source": null,
+      "note": "No reliable specification located for this version."
+    },
+    "top_speed_kmh": {
+      "value": null,
+      "unit": "",
+      "source": null,
+      "note": "No reliable specification located for this version."
+    }
+  },
+  "sources": [
+    {
+      "url": "https://pildid.audiclub.ee/s-audid/Teised_mudelid/SQ/Audi%20Sport%20Quattro%20S1%20%281985%29%20-%20Racing%20Cars.pdf#page=1",
+      "what": "Racing Cars technical sheet archived by Audi Club Estonia. S1 KW dimensions, valve sizes, pistons, ignition, turbo wheels and gearbox options."
+    },
+    {
+      "url": "https://www.classicdriver.com/de/article/audi-sport-quattro-s1",
+      "what": "Classic Driver gives the paired 476 PS power and 480 Nm torque ratings for the competition engine."
+    },
+    {
+      "url": "https://www.audi.com/en/quattro-in-rallying-17283",
+      "what": "Audi history of the 1985 S1 E2 competition model."
+    },
+    {
+      "url": "https://www.supercars.net/blog/1985-audi-sport-quattro-s1/",
+      "what": "Supercars distinguishes the official 350 kW rating from higher competition output estimates."
+    }
+  ]
+}

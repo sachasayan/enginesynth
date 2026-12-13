@@ -55,3 +55,13 @@ node tools/live_equivalence.mjs previous.wasm --heavy
 node tools/live_equivalence.mjs previous.wasm --drive
 node tools/worklet_test.mjs
 ```
+
+## Exporting an engine for Rally Positano
+
+Start the selected engine, apply any Workshop edits and choose **Export** in the top bar. On narrow screens use the download icon. Pick Light or Heavy, build the sound pack and download the ZIP. Both levels write 48 kHz WAVs. The second setting runs the simulator at 96 kHz before downsampling. Closing the dialog cancels a running job. No audio is uploaded.
+
+The export worker owns a separate WebAssembly instance. It captures free-running idle, nine loaded and five coasting points spanning the engine's range. It uses the live mixer on a steady dyno, warm-up in whole combustion cycles, an integral-cycle splice with a raised-cosine overlap and a waveform-matched join at idle. The additional turbo bank captures the same operating points with shaft whistle muted. Vent shots come from vent microphones. Recirculation and other transitions are short recordings of the corresponding intake or exhaust stem. The limiter setting is preserved as metadata. No loop is recorded beyond redline.
+
+The archive includes a standalone Web Audio sample player, engine.json, event WAVs, and a separate ten-loop compatibility folder. See [the included guide](pack-guide.txt) for integration. The compatibility files use the game's fixed reference speeds. For per-car sounds, native RPMs and sample-only boost effects use the included player. Partial load, boost history and transient timing are approximations.
+
+After changing the Rust API, rebuild with `sh tools/build_wasm.sh`. Run `node tools/pack_test.mjs single twostroke_250 wankel2 audi_rr_20v_turbo` from the repository root to check preset ranges, cycle lengths, WAV encoding, routing, loop joins and the ZIP directory. Run `python3 tools/build_site.py` for the static site.

@@ -1,0 +1,56 @@
+EngineSynth / Rally Positano
+
+Unzip first. This archive contains two alternative playback paths. The WAVs
+are 48 kHz PCM16. Do not mix both paths or run EngineSynth in the game.
+
+1. Native range and events (recommended)
+
+Serve the unpacked directory as a static game asset. Copy pack-player.js to
+your game's source directory. Call the loader once per car at race load.
+
+    import { loadEnginePack } from './pack-player.js';
+    const engine = await loadEnginePack(ctx, '/cars/ls9/engine.json', engFilter);
+
+    // Once per physics update. RPM is crankshaft RPM, throttle is 0 to 1.
+    engine.update(car.rpm, car.shiftTimer > 0.02 ? 0 : car.throttle);
+
+    // When the car leaves the scene
+    engine.dispose();
+
+Pass a Web Audio destination such as Rally's engine filter. Keep the existing
+car pan, cockpit filter, reverb, volume, gear and road effects. Disable Rally's
+original engine loops, turbo and charger overlays, and built-in blow-off trigger
+for this car. Avoid a second backfire layer when the pack includes overrun.
+Use the car's actual RPM or map its range to engine.idle and engine.redline.
+No per-car pitch multiplier is needed. Mute the bus when the race is paused.
+
+engine.json describes the preset, overrides, live quality, actual RPM anchors,
+loop lengths in frames and available events. The module blends neighbouring
+recordings with equal-power gains, adjusts playback speed and triggers WAVs
+from throttle changes and estimated boost. Turbo engines with whistle enabled
+also include a bank without shaft noise for the transition into boost. No oscillator, noise generator,
+simulation or WebAssembly is needed at runtime.
+
+The tip event captures the intake as the pedal opens. On lift, a vented turbo
+uses the isolated valve microphone (bov), a recirculating turbo uses intake
+release (recirc), and others use a short intake transient (lift). Overrun,
+when enabled in Workshop, is a short exhaust recording on throttle release,
+not an isolated pop. One-shots have fixed gain trims. Shift and tyre audio
+remain the game's responsibility.
+
+2. Existing Rally loop layout
+
+audio/engine/ contains the current game's ten filenames and layers.json.
+Copy this directory into a test build's public/audio/engine/ for a global
+replacement. Back up existing recordings first. The game has fixed 1,500 rpm
+idle, six drive and three coast references. These files are pitch-converted
+offline from nearby native takes, including outside the motor's own range.
+The original game still applies its own pitch, filtering and synthetic boost
+effects and does not load the event WAVs. Use the native path above for the
+full sample-only engine and per-car loading.
+
+Limitations
+
+The loops capture steady conditions and periodic combustion. Partial load,
+turbo spool, shifting, limiter behaviour and pedal history are approximations.
+A sample pack does not contain a torque model or change the game's handling.

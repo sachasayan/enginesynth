@@ -1,0 +1,96 @@
+{
+  "name": "lancia_037_evo2",
+  "label": "Lancia Rally 037 Evo 2 · 2.1 L supercharged inline-four",
+  "generic": false,
+  "family": "inline-four",
+  "based_on": "Lancia Rally 037 Evoluzione 2, Abarth Volumex R18, 1984–85",
+  "layout": "inline",
+  "bore": 0.085,
+  "stroke": 0.093,
+  "rod": 0.145,
+  "cr": 9,
+  "firing": [
+    0,
+    540,
+    180,
+    360
+  ],
+  "in_valves": 2,
+  "ex_valves": 2,
+  "cam": {
+    "at_lift": 0.001,
+    "ivo": 12,
+    "ivc": 50,
+    "evo": 54,
+    "evc": 10,
+    "in_lift": 0.0108,
+    "ex_lift": 0.0103
+  },
+  "runner_len": 0.27,
+  "primary_len": [
+    0.64,
+    0.61,
+    0.6,
+    0.65
+  ],
+  "redline": 8400,
+  "idle": 1100,
+  "in_valve_d": 0.0345,
+  "ex_valve_d": 0.028,
+  "boost": {
+    "kind": "roots",
+    "induction": "supercharged (Abarth Volumex R18)",
+    "displacement": 0.0018,
+    "rotors": 2,
+    "lobes": 2,
+    "helix": 0,
+    "throttle": "before",
+    "boost_bar": 1,
+    "boost_rpm": 5500
+  },
+  "primary_d": 0.041,
+  "mid_len": 0.4,
+  "muffler_len": 0.22,
+  "tail_len": 0.21,
+  "throttle_d": 0.063,
+  "published": {
+    "power_kw": 242.4,
+    "power_rpm": 8000,
+    "torque_nm": 320,
+    "torque_rpm": 5500
+  },
+  "vehicle": {
+    "name": "Lancia Rally 037 Evo 2 (1984)",
+    "kind": "race car",
+    "curb_kg": 980,
+    "gear_count": 5,
+    "driven": "rear",
+    "gears": [
+      2.308,
+      1.611,
+      1.3,
+      1.125,
+      1
+    ],
+    "final_drive": 5.625,
+    "wheel_radius_m": 0.33,
+    "notes": "Race mass. One close-ratio five-speed and one optional final drive from Racing Cars. Estimated rolling radius."
+  },
+  "friction_scale": 0.82,
+  "heat_q": 2600000,
+  "sources": [
+    {
+      "url": "https://tech-racingcars.wikidot.com/lancia-rally-037-evo",
+      "what": "Racing Cars competition specification for the long-stroke Evoluzione. Includes ignition, connecting rods, gear sets and engine ratings."
+    },
+    {
+      "url": "https://www.lanciarally037.com/e-corsadati.htm",
+      "what": "037 specialist race data. Separates Evo II geometry and maximum boost from the earlier two-litre car."
+    },
+    {
+      "url": "https://www.kitsdefibra.com/pdf/ficha-homologacion-fia-lancia-037-rally-grupo-b-numero-210.pdf#page=62",
+      "what": "FIA B-210 extension 06/01 ET, Abarth R18 rotor drawings and drive details, via a scan mirror."
+    }
+  ],
+  "notes": "Evo II only. The 037 specialist gives 34.5/28 mm valve diameters and up to 1 bar boost. Racing Cars gives larger valves, 0.6–0.9 bar and the selected 325 HP / 320 Nm rating. The R18 rotor count and lobe count follow B-210. Straight lobes are inferred from the drawing. The model smooths port opening over at least 15 degrees. Estimated swept volume, crank drive ratio, throttle placement, leakage, port timing and losses. The 47/47 gears synchronize the rotors and do not specify the crank pulley ratio. Estimated throughout unless documented in the research record: idle and rev limit, cam timing and lift, throttle and induction geometry, runner and exhaust dimensions, collector and silencer geometry, rotational inertia, friction, heat release and burn duration. Gas flow and radiation use the standard simulator approximations."
+}

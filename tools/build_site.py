@@ -30,7 +30,8 @@ OUT = os.path.abspath(A.out)
 THREE = os.path.join(ROOT, 'viz', 'vendor.nosync', 'node_modules', 'three')
 if os.path.isdir(OUT): shutil.rmtree(OUT)
 os.makedirs(OUT)
-LIVE = ['index.html', 'style.css', 'controls.css', 'app.js', 'firstrun.js', 'spectro.js', 'scene.js', 'engine.js', 'calibration.js', 'cost.js', 'worklet.js', 'engsim.wasm', 'favicon.svg', 'og.jpg']
+PACK = ['export.js', 'export-worker.js', 'bake.js', 'pack-format.js', 'pack-player.js', 'pack-guide.txt']
+LIVE = PACK + ['index.html', 'style.css', 'controls.css', 'app.js', 'firstrun.js', 'spectro.js', 'scene.js', 'engine.js', 'calibration.js', 'cost.js', 'worklet.js', 'engsim.wasm', 'favicon.svg', 'og.jpg']
 VIZ = ['engine-model.js', 'wave-studies.js']     # shared with the video renderer; they sit beside the page's own files here
 for f in LIVE:
     shutil.copy(os.path.join(ROOT, 'live', f), os.path.join(OUT, f))
@@ -86,13 +87,13 @@ for f in ['app.js', 'scene.js']:
 # cached an older copy cannot mix it with a new deploy (GitHub Pages serves max-age=600 and
 # phones hold module scripts longer than that).
 import hashlib
-own = ['app.js', 'firstrun.js', 'spectro.js', 'scene.js', 'engine.js', 'calibration.js', 'cost.js', 'worklet.js', 'engsim.wasm', 'style.css', 'controls.css', 'favicon.svg', 'mock-engine.js'] + VIZ
+own = PACK + ['app.js', 'firstrun.js', 'spectro.js', 'scene.js', 'engine.js', 'calibration.js', 'cost.js', 'worklet.js', 'engsim.wasm', 'style.css', 'controls.css', 'favicon.svg', 'mock-engine.js'] + VIZ
 h = hashlib.sha256()
 for f in sorted(own):
     fp = os.path.join(OUT, f)
     if os.path.isfile(fp): h.update(open(fp, 'rb').read())
 ver = h.hexdigest()[:10]
-for f in ['index.html', 'app.js', 'scene.js', 'engine.js', 'calibration.js'] + VIZ:
+for f in ['index.html', 'app.js', 'scene.js', 'engine.js', 'calibration.js'] + VIZ + PACK:
     fp = os.path.join(OUT, f); s = open(fp).read()
     for name in own:
         s = re.sub(r"(['\"])\./" + re.escape(name) + r"\1", lambda m: f"{m.group(1)}./{name}?v={ver}{m.group(1)}", s)

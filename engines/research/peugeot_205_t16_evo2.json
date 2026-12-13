@@ -1,0 +1,326 @@
+{
+  "id": "peugeot_205_t16_evo2",
+  "name": "Peugeot 205 Turbo 16 Evolution 2, XU8T, 1985–86",
+  "induction": "turbocharged (Garrett T31), intercooled",
+  "summary": "The mid-mounted inline-four feeds a single-entry Garrett T31 through a short manifold.",
+  "fields": {
+    "cylinders": {
+      "value": 4,
+      "unit": "",
+      "source": "https://www.juwra.com/peugeot_205t16e2.html"
+    },
+    "layout": {
+      "value": "inline",
+      "unit": "",
+      "source": "https://www.juwra.com/peugeot_205t16e2.html"
+    },
+    "bore_mm": {
+      "value": 83.0,
+      "unit": "mm",
+      "source": "https://www.juwra.com/peugeot_205t16e2.html"
+    },
+    "stroke_mm": {
+      "value": 82.0,
+      "unit": "mm",
+      "source": "https://www.juwra.com/peugeot_205t16e2.html"
+    },
+    "displacement_cc": {
+      "value": 1775,
+      "unit": "cc",
+      "source": "https://www.juwra.com/peugeot_205t16e2.html"
+    },
+    "compression_ratio": {
+      "value": 7,
+      "unit": "",
+      "source": "https://www.juwra.com/peugeot_205t16e2.html"
+    },
+    "firing_order": {
+      "value": [
+        1,
+        3,
+        4,
+        2
+      ],
+      "unit": "",
+      "source": "https://www.peugeot205.pl/pdf/p205haynes.pdf#page=33",
+      "note": "XU series, cylinder 1 at the flywheel. Assumed for the competition XU8T because the homologation sheet does not state firing order."
+    },
+    "valves_per_cylinder": {
+      "value": 4,
+      "unit": "",
+      "source": "https://www.juwra.com/peugeot_205t16e2.html"
+    },
+    "peak_power_kw": {
+      "value": 316.3,
+      "unit": "kW",
+      "source": "https://www.205d.com/hist/205t16.htm",
+      "note": "430 metric horsepower converted to kW."
+    },
+    "peak_power_rpm": {
+      "value": 7500,
+      "unit": "rpm",
+      "source": "https://www.205d.com/hist/205t16.htm"
+    },
+    "peak_torque_nm": {
+      "value": 490,
+      "unit": "N·m",
+      "source": "https://www.peugeot205.pl/katalog/25lat205GTI.pdf#page=11"
+    },
+    "peak_torque_rpm": {
+      "value": 5000,
+      "unit": "rpm",
+      "source": "https://www.peugeot205.pl/katalog/25lat205GTI.pdf#page=11"
+    },
+    "boost_bar": {
+      "value": 2.5,
+      "unit": "bar",
+      "source": "https://www.peugeot205.pl/katalog/25lat205GTI.pdf#page=11"
+    },
+    "compressor_diameter_mm": {
+      "value": 75.95,
+      "unit": "mm",
+      "source": "https://historicdb.fia.com/sites/default/files/car_attachment/1611151201/homologation_form_number_262_group_b.pdf#page=69"
+    },
+    "turbine_diameter_mm": {
+      "value": 64.95,
+      "unit": "mm",
+      "source": "https://historicdb.fia.com/sites/default/files/car_attachment/1611151201/homologation_form_number_262_group_b.pdf#page=69"
+    },
+    "compressor_blades": {
+      "value": 7,
+      "unit": "",
+      "source": "https://historicdb.fia.com/sites/default/files/car_attachment/1611151201/homologation_form_number_262_group_b.pdf#page=69"
+    },
+    "splitter_blades": {
+      "value": 7,
+      "unit": "",
+      "source": "https://historicdb.fia.com/sites/default/files/car_attachment/1611151201/homologation_form_number_262_group_b.pdf#page=69"
+    },
+    "scroll": {
+      "value": "single",
+      "unit": "",
+      "source": "https://historicdb.fia.com/sites/default/files/car_attachment/1611151201/homologation_form_number_262_group_b.pdf#page=69"
+    },
+    "rod_length_mm": {
+      "value": null,
+      "unit": "",
+      "source": null,
+      "note": "No reliable specification located for this version."
+    },
+    "intake_valve_dia_mm": {
+      "value": null,
+      "unit": "",
+      "source": null,
+      "note": "No reliable specification located for this version."
+    },
+    "exhaust_valve_dia_mm": {
+      "value": null,
+      "unit": "",
+      "source": null,
+      "note": "No reliable specification located for this version."
+    },
+    "intake_lift_mm": {
+      "value": null,
+      "unit": "",
+      "source": null,
+      "note": "No reliable specification located for this version."
+    },
+    "exhaust_lift_mm": {
+      "value": null,
+      "unit": "",
+      "source": null,
+      "note": "No reliable specification located for this version."
+    },
+    "intake_duration_deg": {
+      "value": null,
+      "unit": "",
+      "source": null,
+      "note": "No reliable specification located for this version."
+    },
+    "exhaust_duration_deg": {
+      "value": null,
+      "unit": "",
+      "source": null,
+      "note": "No reliable specification located for this version."
+    },
+    "ivo_btdc": {
+      "value": null,
+      "unit": "",
+      "source": null,
+      "note": "No reliable specification located for this version."
+    },
+    "ivc_abdc": {
+      "value": null,
+      "unit": "",
+      "source": null,
+      "note": "No reliable specification located for this version."
+    },
+    "evo_bbdc": {
+      "value": null,
+      "unit": "",
+      "source": null,
+      "note": "No reliable specification located for this version."
+    },
+    "evc_atdc": {
+      "value": null,
+      "unit": "",
+      "source": null,
+      "note": "No reliable specification located for this version."
+    },
+    "redline_rpm": {
+      "value": null,
+      "unit": "",
+      "source": null,
+      "note": "No reliable specification located for this version."
+    },
+    "idle_rpm": {
+      "value": null,
+      "unit": "",
+      "source": null,
+      "note": "No reliable specification located for this version."
+    },
+    "runner_length_mm": {
+      "value": null,
+      "unit": "",
+      "source": null,
+      "note": "No reliable specification located for this version."
+    },
+    "runner_dia_mm": {
+      "value": null,
+      "unit": "",
+      "source": null,
+      "note": "No reliable specification located for this version."
+    },
+    "throttle_dia_mm": {
+      "value": null,
+      "unit": "",
+      "source": null,
+      "note": "No reliable specification located for this version."
+    },
+    "primary_dia_mm": {
+      "value": null,
+      "unit": "",
+      "source": null,
+      "note": "No reliable specification located for this version."
+    },
+    "primary_length_mm": {
+      "value": null,
+      "unit": "",
+      "source": null,
+      "note": "No reliable specification located for this version."
+    },
+    "exhaust_pipe_dia_mm": {
+      "value": null,
+      "unit": "",
+      "source": null,
+      "note": "No reliable specification located for this version."
+    }
+  },
+  "missing": [
+    "rod_length_mm",
+    "intake_valve_dia_mm",
+    "exhaust_valve_dia_mm",
+    "intake_lift_mm",
+    "exhaust_lift_mm",
+    "intake_duration_deg",
+    "exhaust_duration_deg",
+    "ivo_btdc",
+    "ivc_abdc",
+    "evo_bbdc",
+    "evc_atdc",
+    "redline_rpm",
+    "idle_rpm",
+    "runner_length_mm",
+    "runner_dia_mm",
+    "throttle_dia_mm",
+    "primary_dia_mm",
+    "primary_length_mm",
+    "exhaust_pipe_dia_mm"
+  ],
+  "vehicle": {
+    "name": {
+      "value": "Peugeot 205 Turbo 16 Evo 2 (1985)",
+      "unit": "",
+      "source": "https://www.205d.com/hist/205t16.htm"
+    },
+    "kind": {
+      "value": "race car",
+      "unit": "",
+      "source": "https://www.205d.com/hist/205t16.htm"
+    },
+    "curb_kg": {
+      "value": 910,
+      "unit": "kg",
+      "source": "https://www.205d.com/hist/205t16.htm",
+      "note": "Race weight, permanent four-wheel drive and five speeds. The close-ratio set, final drive and tyre radius are estimates for stage use."
+    },
+    "gear_count": {
+      "value": 5,
+      "unit": "",
+      "source": "https://www.205d.com/hist/205t16.htm"
+    },
+    "driven": {
+      "value": "all",
+      "unit": "",
+      "source": "https://www.205d.com/hist/205t16.htm"
+    },
+    "gears": {
+      "value": null,
+      "unit": "",
+      "source": null,
+      "note": "No reliable specification located for this version."
+    },
+    "final_drive": {
+      "value": null,
+      "unit": "",
+      "source": null,
+      "note": "No reliable specification located for this version."
+    },
+    "wheel_radius_m": {
+      "value": null,
+      "unit": "",
+      "source": null,
+      "note": "No reliable specification located for this version."
+    },
+    "tyre": {
+      "value": null,
+      "unit": "",
+      "source": null,
+      "note": "No reliable specification located for this version."
+    },
+    "cda_m2": {
+      "value": null,
+      "unit": "",
+      "source": null,
+      "note": "No reliable specification located for this version."
+    },
+    "top_speed_kmh": {
+      "value": null,
+      "unit": "",
+      "source": null,
+      "note": "No reliable specification located for this version."
+    }
+  },
+  "sources": [
+    {
+      "url": "https://www.juwra.com/peugeot_205t16e2.html",
+      "what": "World Rally Archive Evo 2 technical table, including compression, bore, stroke and race weight."
+    },
+    {
+      "url": "https://www.205d.com/hist/205t16.htm",
+      "what": "205 specialist comparison of road, evolution, Evolution 2 and Grand Raid versions, including XU8T specifications and power speed."
+    },
+    {
+      "url": "https://www.peugeot205.pl/katalog/25lat205GTI.pdf#page=11",
+      "what": "Peugeot anniversary dossier, Evolution II boost, power and torque in the rally history section."
+    },
+    {
+      "url": "https://historicdb.fia.com/sites/default/files/car_attachment/1611151201/homologation_form_number_262_group_b.pdf#page=69",
+      "what": "FIA B-262 Garrett T31 extension. Wheel dimensions C and blade counts from the homologation drawing."
+    },
+    {
+      "url": "https://www.peugeot205.pl/pdf/p205haynes.pdf#page=33",
+      "what": "Haynes 205 manual chapter 2B lists XU-family ignition sequence and numbering. This is family evidence only."
+    }
+  ]
+}

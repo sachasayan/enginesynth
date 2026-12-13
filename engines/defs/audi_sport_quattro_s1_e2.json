@@ -1,0 +1,127 @@
+{
+  "name": "audi_sport_quattro_s1_e2",
+  "label": "Audi Sport quattro S1 E2 · 2.1 L turbo inline-five",
+  "generic": false,
+  "family": "five",
+  "based_on": "Audi Sport quattro S1 E2, 1985 rally specification (350 kW)",
+  "layout": "inline",
+  "bore": 0.07951,
+  "stroke": 0.085,
+  "rod": 0.144,
+  "cr": 7.5,
+  "firing": [
+    0,
+    144,
+    576,
+    288,
+    432
+  ],
+  "in_valves": 2,
+  "ex_valves": 2,
+  "cam": {
+    "at_lift": 0.001,
+    "ivo": 7,
+    "ivc": 41,
+    "evo": 49,
+    "evc": 5,
+    "in_lift": 0.0102,
+    "ex_lift": 0.0098
+  },
+  "runner_len": 0.255,
+  "primary_len": [
+    0.39,
+    0.3,
+    0.21,
+    0.27,
+    0.37
+  ],
+  "redline": 8200,
+  "idle": 1150,
+  "in_valve_d": 0.0322,
+  "ex_valve_d": 0.0282,
+  "boost": {
+    "kind": "turbo",
+    "induction": "turbocharged (KKK K27), intercooled",
+    "boost_bar": 2.0,
+    "intercooler": {
+      "effectiveness": 0.76
+    },
+    "turbo": {
+      "match_rpm": 4900,
+      "boost_control": true,
+      "wg_d": 0.042,
+      "wg_crack_bar": 1.36,
+      "wg_span_bar": 0.42,
+      "scroll": "single",
+      "bov": "vent",
+      "whistle": 1,
+      "surge_ratio": 2.5,
+      "choke_ratio": 1.65,
+      "charge_pipes": [
+        [
+          0.55,
+          0.068
+        ],
+        [
+          0.57,
+          0.066
+        ]
+      ],
+      "d2": 0.087,
+      "turbine_d": 0.0762,
+      "phi_d": 0.079
+    }
+  },
+  "primary_d": 0.036,
+  "secondary_d": 0.076,
+  "mid_d": 0.076,
+  "tail_d": 0.076,
+  "mid_len": 1.6,
+  "muffler_len": 0.22,
+  "tail_len": 0.37,
+  "throttle_d": 0.07,
+  "published": {
+    "power_kw": 350,
+    "power_rpm": 7500,
+    "torque_nm": 480,
+    "torque_rpm": 5500
+  },
+  "vehicle": {
+    "name": "Audi Sport quattro S1 E2 (1985)",
+    "kind": "race car",
+    "curb_kg": 1090,
+    "gear_count": 6,
+    "driven": "all",
+    "gears": [
+      3.5,
+      2.273,
+      1.706,
+      1.318,
+      1.04,
+      0.889
+    ],
+    "final_drive": 4.625,
+    "wheel_radius_m": 0.32,
+    "notes": "Reported rally weight. One six-speed gear set and an available final drive, with estimated tyre radius. Conventional shifts approximate the competition gearbox."
+  },
+  "heat_q": 2230000,
+  "sources": [
+    {
+      "url": "https://pildid.audiclub.ee/s-audid/Teised_mudelid/SQ/Audi%20Sport%20Quattro%20S1%20%281985%29%20-%20Racing%20Cars.pdf#page=1",
+      "what": "Racing Cars technical sheet archived by Audi Club Estonia. S1 KW dimensions, valve sizes, pistons, ignition, turbo wheels and gearbox options."
+    },
+    {
+      "url": "https://www.classicdriver.com/de/article/audi-sport-quattro-s1",
+      "what": "Classic Driver gives the paired 476 PS power and 480 Nm torque ratings for the competition engine."
+    },
+    {
+      "url": "https://www.audi.com/en/quattro-in-rallying-17283",
+      "what": "Audi history of the 1985 S1 E2 competition model."
+    },
+    {
+      "url": "https://www.supercars.net/blog/1985-audi-sport-quattro-s1/",
+      "what": "Supercars distinguishes the official 350 kW rating from higher competition output estimates."
+    }
+  ],
+  "notes": "The target is the official rally power rating. The geometry sheet also quotes higher competition outputs. Compressor and turbine diameters follow the K27 table. Estimated 2 bar gauge target, compressor map and blade counts, rotor inertia, turbine and wastegate sizing, controls, intercooler, charge plumbing, shaft whistle and venting on lift. The vent represents a pressure release. It does not reproduce the works recirculating anti-lag system or water injection. Estimated throughout unless documented in the research record: idle and rev limit, cam timing and lift, throttle and induction geometry, runner and exhaust dimensions, collector and silencer geometry, rotational inertia, friction, heat release and burn duration. Gas flow and radiation use the standard simulator approximations."
+}

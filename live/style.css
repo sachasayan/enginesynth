@@ -215,3 +215,27 @@ input:disabled { opacity: .35; }
 @media (max-width: 410px) {
   #curtag { display: none; }
 }
+
+/* Offline sound pack */
+#exportDialog { width: min(430px, calc(100vw - 28px)); border: 1px solid #444a55; border-radius: 16px; padding: 23px; background: #090b10; color: var(--ink); box-shadow: 0 24px 64px #0009; color-scheme: dark; }
+#exportDialog::backdrop { background: #020409ad; }
+#exportDialog .packTag { color: var(--amber); font: 600 11px var(--mono); letter-spacing: .14em; text-transform: uppercase; }
+#exportDialog h2 { margin: 9px 0 5px; font-size: 24px; letter-spacing: -.03em; }
+#exportDialog p { font-size: 14px; line-height: 1.45; color: #b3bbc9; margin: 13px 0; }
+#exportDialog #exportName { color: var(--ink); margin: 0 0 18px; }
+#exportDialog label, #exportDialog footer { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+#exportDialog label { justify-content: space-between; font-size: 14px; border-block: 1px solid var(--line); padding: 12px 0; }
+#exportQuality { background: #242830; border-radius: 7px; padding: 7px; border: 1px solid #52596a; }
+#exportDialog footer { justify-content: flex-end; margin-top: 20px; }
+#exportStart, #exportDownload { background: var(--amber); color: #100d09; text-decoration: none; font-weight: 600; }
+#exportProgress { accent-color: var(--amber); width: 100%; }
+#exportDialog #exportStatus { font: 12px/1.5 var(--mono); }
+@media (min-width:761px) and (max-width:850px) {
+  #topright .ico span { display: none; }
+  #topright .ico svg { display: block; }
+}
+@media (max-width:360px) {
+  #topright { gap: 4px; }
+  #topright .chips button { padding-inline: 6px; }
+  #topright #btnAudioInfo { padding-inline: 7px; }
+}

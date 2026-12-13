@@ -1,0 +1,112 @@
+{
+  "name": "porsche_911_77_rs",
+  "label": "Porsche 911 Carrera RS 3.0 · air-cooled flat-six",
+  "generic": false,
+  "family": "flat",
+  "based_on": "Porsche 911 Carrera RS 3.0, type 911/77, 1974",
+  "layout": "flat",
+  "bore": 0.095,
+  "stroke": 0.0704,
+  "rod": 0.1278,
+  "cr": 9.8,
+  "firing": [
+    0,
+    240,
+    480,
+    360,
+    600,
+    120
+  ],
+  "in_valves": 1,
+  "ex_valves": 1,
+  "cam": {
+    "at_lift": 0.001,
+    "ivo": 22,
+    "ivc": 58,
+    "evo": 56,
+    "evc": 18,
+    "in_lift": 0.0115,
+    "ex_lift": 0.01
+  },
+  "runner_len": 0.32,
+  "primary_len": [
+    0.72,
+    0.71,
+    0.72,
+    0.72,
+    0.71,
+    0.72
+  ],
+  "redline": 7300,
+  "idle": 950,
+  "bank_angle": 180,
+  "bank": [
+    0,
+    0,
+    0,
+    1,
+    1,
+    1
+  ],
+  "slot": [
+    0,
+    1,
+    2,
+    0,
+    1,
+    2
+  ],
+  "groups": [
+    [
+      0,
+      1,
+      2
+    ],
+    [
+      3,
+      4,
+      5
+    ]
+  ],
+  "merge": "x",
+  "itb": true,
+  "throttle_d": 0.044,
+  "in_valve_d": 0.049,
+  "ex_valve_d": 0.041,
+  "primary_d": 0.038,
+  "mid_len": 0.27,
+  "muffler_len": 0.46,
+  "tail_len": 0.22,
+  "published": {
+    "power_kw": 172,
+    "power_rpm": 6200,
+    "torque_nm": 275,
+    "torque_rpm": 5000
+  },
+  "vehicle": {
+    "name": "Porsche 911 Carrera RS 3.0 (1974)",
+    "kind": "car",
+    "curb_kg": 1095,
+    "gear_count": 5,
+    "driven": "rear",
+    "top_speed_kmh": 238,
+    "notes": "Reported weight with no loading convention given. Gear count and speed are sourced. The simulator estimates ratios, final drive and tyre radius."
+  },
+  "friction_scale": 0.82,
+  "heat_q": 2600000,
+  "sources": [
+    {
+      "url": "https://www.ultimatecarpage.com/spec/2379/Porsche-911-Carrera-RS-3.0.html",
+      "what": "Ultimatecarpage specifications for the 1974 RS 3.0, including weight, performance and transmission."
+    },
+    {
+      "url": "https://www.parts-wise.com/knowledge-base/workshop-guides/ignition-tune-up-porsche-911/",
+      "what": "Air-cooled 911 ignition service guide covering the six-cylinder family."
+    },
+    {
+      "url": "https://www.bigporsche.com/VIN73s911.htm",
+      "what": "Chassis and engine type register identifying the 1974 Carrera 3.0 RS as 911/77."
+    }
+  ],
+  "notes": "RS homologation car, excluding the RSR. The power reference follows Ultimatecarpage’s kW figure. The register also lists 230 HP. Estimated rod length, valve sizes, individual throttles, equal-length three-into-one pipes per bank and a shared silencer represented by a cross-merge. Cooling fan noise is not separately modelled. Estimated throughout unless documented in the research record: idle and rev limit, cam timing and lift, throttle and induction geometry, runner and exhaust dimensions, collector and silencer geometry, rotational inertia, friction, heat release and burn duration. Gas flow and radiation use the standard simulator approximations."
+}

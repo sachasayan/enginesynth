@@ -18,6 +18,7 @@
 // click or tap on the space-bar key cap), which iOS needs; the engine is then created on the audio
 // thread. That key cap stays where it is and is the throttle from then on.
 
+import { setupExport } from './export.js';
 import { pipeWork } from './cost.js';
 import { LiveScene } from './scene.js';
 import { pressureColor, chargeColor, config } from '../viz/engine-model.js';
@@ -179,12 +180,14 @@ async function boot() {
   } catch (e) { loadFailed('The engine could not be prepared', e); return; }
   S.name = presetOf(want) ? want : defaultEngine();
   for (const e of document.querySelectorAll('.ecount')) e.textContent = String(S.presets.length);
+  $('realCount').textContent = String(S.presets.filter(p => p.spec?.generic === false).length);
   buildPicker();
   if (S.name !== first) { try { await draw(S.name); } catch (e) { loadFailed('The engine could not be built', e); return; } }
   const b = $('btnStart');
   setLoad(1);
   S.scene.setReady();
   b.disabled = false;
+  $('btnExport').disabled = S.mock;
   b.classList.remove('loading');
   setLabel('start');
   FR.ready();
@@ -566,9 +569,17 @@ function familyGroups(list) {
   return [...groups.entries()].map(([k, members]) => ({ key: k, title: FAMILY_TITLE[k.toLowerCase()] || (k.length <= 3 ? k.toUpperCase() : k[0].toUpperCase() + k.slice(1)), members, rank: rank(k, members) }))
     .sort((a, b) => a.rank - b.rank || a.title.localeCompare(b.title));
 }
+// Game names are search aliases. Drive and Export use the historical engine.
+const rallyCars = {
+  peugeot_205_t16_evo2: 'Costiera 205',
+  lancia_037_evo2: 'Amalfi 037',
+  audi_sport_quattro_s1_e2: 'Brennero S1',
+  porsche_911_77_rs: 'Tirrena RS',
+};
 function haystack(p) {
+  const alias = rallyCars[p.name] ? 'Rally Positano ' + rallyCars[p.name] : '';
   const sp = p.spec, n = unitsOf(sp);
-  return [p.label, p.name, sp.family, sp.based_on, layoutWord(sp), describeLayout(sp), `${n} cylinder ${n}cyl ${n}-cyl`, sp.layout === 'v' ? `v${n}` : '', sp.layout === 'inline' ? `i${n} l${n} straight` : '', sp.layout === 'flat' ? 'boxer' : '', isRotary(sp) ? 'wankel rotor' : '', sp.generic === false ? 'real' : 'generic invented', sp.itb ? 'individual throttles itb' : '', sp.cam_switch_rpm > 0 ? 'cam switching two-stage cam' : '', sp.kind === 'two_stroke' ? 'two-stroke 2-stroke two stroke expansion chamber' : '']
+  return [p.label, p.name, alias, sp.family, sp.based_on, layoutWord(sp), describeLayout(sp), `${n} cylinder ${n}cyl ${n}-cyl`, sp.layout === 'v' ? `v${n}` : '', sp.layout === 'inline' ? `i${n} l${n} straight` : '', sp.layout === 'flat' ? 'boxer' : '', isRotary(sp) ? 'wankel rotor' : '', sp.generic === false ? 'real' : 'generic invented', sp.itb ? 'individual throttles itb' : '', sp.cam_switch_rpm > 0 ? 'cam switching two-stage cam' : '', sp.kind === 'two_stroke' ? 'two-stroke 2-stroke two stroke expansion chamber' : '']
     .join(' ').toLowerCase();
 }
 const BR = { open: false, filter: 'all', q: '', active: null, shown: [] };
@@ -577,6 +588,12 @@ const phoneLayout = window.matchMedia('(max-width: 760px)');
 const isPhone = () => phoneLayout.matches;
 function frameEngine() {
   if (!S.started || !S.scene) return;
+  // Link previews hide the controls. A hidden panel's left edge is zero,
+  // which would otherwise reserve the full viewport for the sidebar.
+  if (!$('brand').getClientRects().length) {
+    S.scene.setInsets(0, 0);
+    return;
+  }
   if (isPhone()) {
     const top = $('brand').getBoundingClientRect().bottom;
     const bottom = Math.min($('center').getBoundingClientRect().top, $('kb').getBoundingClientRect().top);
@@ -694,6 +711,7 @@ function renderDetail(p) {
   const dl = el('dl');
   const row = (k, v) => { if (v !== null && v !== undefined && v !== '') dl.append(el('dt', '', k), el('dd', '', v)); };
   row('Layout', describeLayout(sp));
+  row('Rally Positano', rallyCars[p.name]);
   if (isRotary(sp)) {
     row('Displacement', `${fmtL(litresOf(sp))} (${n} × ${Math.round(litresOf(sp) / n * 1000)} cc)`);
     row('Rotor', `R ${(sp.rotor_r * 1000).toFixed(0)} mm, e ${(sp.ecc * 1000).toFixed(0)} mm, width ${(sp.rotor_w * 1000).toFixed(0)} mm`);
@@ -820,6 +838,7 @@ async function pickEngine(name, overrides = {}) {
   // a rebuild is under way: remember the newest request and run it when this one is done
   if (S.busy) { S.pending = { name, overrides }; return; }
   S.busy = true;
+  $('btnExport').disabled = true;
   try {
     if (name !== S.name) S.wsValues = null;
     S.name = name;
@@ -833,6 +852,7 @@ async function pickEngine(name, overrides = {}) {
     }
   } catch (e) { showError(e); }
   S.busy = false;
+  $('btnExport').disabled = S.mock;
   if (S.pending) { const q = S.pending; S.pending = null; if (q.name !== S.name || Object.keys(q.overrides).length) return pickEngine(q.name, q.overrides); }
 }
 
@@ -1088,6 +1108,7 @@ const isTextField = (t) => !!t && (t.isContentEditable || t.tagName === 'TEXTARE
   || (t.tagName === 'INPUT' && !/^(range|checkbox|radio|button|submit|reset|color|file|image)$/.test(t.type)));
 const isSlider = (t) => !!t && t.tagName === 'INPUT' && t.type === 'range';
 function onKeyDown(e) {
+  if ($('exportDialog').open) return;
   if (e.metaKey || e.ctrlKey || e.altKey) return;            // browser and system shortcuts stay theirs
   const text = isTextField(e.target);
   if (e.code === 'Space' && !text) e.preventDefault();       // no scroll, no click on whatever has focus
@@ -1131,6 +1152,7 @@ function onKeyDown(e) {
   syncCaps();
 }
 function onKeyUp(e) {
+  if ($('exportDialog').open) return;
   if (e.code === 'Space' && !isTextField(e.target)) { e.preventDefault(); S.spaceUpAt = performance.now(); }
   if (e.code === 'Space' && S.startKey) { S.startKey = false; $('btnStart').classList.remove('down'); }
   S.keysDown.delete(e.code);
@@ -1196,6 +1218,20 @@ function initControls() {
   $('btnInfo').onclick = openNote;
   $('btnAbout').onclick = openNote;
   $('btnShare').onclick = shareEngine;
+  setupExport(() => {
+    S.keysDown.clear();
+    S.brakeBtn = false;
+    S.spaceId = null;
+    releaseThrottle();
+    syncCaps();
+    const e = S.engine;
+    const engine = e?.engine || S.name;
+    return {
+      engine, label: presetOf(engine).label, overrides: e?.overrides || S.overrides,
+      quality: e?.level || 'light', mixture: e?.mixture, overrunFuel: e?.overrunFuel,
+      limiter: e?.limiter, liftoffPops: e?.liftoffPops, blowoff: e?.blowoff, whistle: e?.whistle,
+    };
+  });
   $('noteClose').onclick = closeNote;
   $('note').addEventListener('click', (e) => { if (e.target === $('note')) closeNote(); });
   $('heavyKeep').onclick = () => { if (WD.noticeFor) WD.kept.add(WD.noticeFor); hideTooHeavy(); };

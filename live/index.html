@@ -4,20 +4,20 @@
 <meta charset="utf-8">
 <title>Engine Synthesizer</title>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
-<meta name="description" content="Sound computed from the pressure waves travelling through a simulated engine's cylinders, intake and exhaust. No recordings. 61 engines, in your browser.">
+<meta name="description" content="Sound computed from the pressure waves travelling through a simulated engine's cylinders, intake and exhaust. No recordings. Browse the engine library and run it in your browser.">
 <meta name="theme-color" content="#04050a">
 <!-- link previews: tools/build_site.py --url makes og:image absolute and adds og:url and the canonical link -->
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Engine Synthesizer">
 <meta property="og:title" content="Engine Synthesizer">
-<meta property="og:description" content="Sound computed from the pressure waves travelling through a simulated engine's cylinders, intake and exhaust. No recordings. 61 engines, in your browser.">
+<meta property="og:description" content="Sound computed from the pressure waves travelling through a simulated engine's cylinders, intake and exhaust. No recordings. Browse the engine library and run it in your browser.">
 <meta property="og:image" content="./og.jpg">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="A simulated V8 engine drawn in 3D, its pipes coloured by the gas pressure inside them">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Engine Synthesizer">
-<meta name="twitter:description" content="Sound computed from the pressure waves travelling through a simulated engine's cylinders, intake and exhaust. No recordings. 61 engines, in your browser.">
+<meta name="twitter:description" content="Sound computed from the pressure waves travelling through a simulated engine's cylinders, intake and exhaust. No recordings. Browse the engine library and run it in your browser.">
 <meta name="twitter:image" content="./og.jpg">
 <link rel="icon" type="image/svg+xml" href="./favicon.svg">
 <link rel="stylesheet" href="./style.css">
@@ -46,10 +46,24 @@
       <div id="playback" title="The browser's base latency and the number of playback underruns since audio started, across engine changes."></div>
       <div id="timing" title="Processing time per audio block in the last report. The overrun count excludes ambiguous measurements on coarse clocks."></div>
     </div>
+    <button id="btnExport" class="pill btn ico" title="Export sound pack" aria-label="Export sound pack" aria-haspopup="dialog" disabled><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1v9m-4-4 4 4 4-4M2 10v4h12v-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Export</span></button>
     <button id="btnShare" class="pill btn ico" title="Copy a link to this engine" aria-label="Share: copy a link to this engine"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6.5 9.5l3-3M7 4.5l1.2-1.2a2.8 2.8 0 014 4L11 8.5M9 11.5l-1.2 1.2a2.8 2.8 0 01-4-4L5 7.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg><span>Share</span></button>
     <button id="btnInfo" class="pill btn ico" title="About this app and what is simulated" aria-label="About this app and what is simulated"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 7.2v4M8 4.6v.2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg><span>About</span></button>
   </div>
 </header>
+<dialog id="exportDialog" aria-labelledby="exportTitle">
+  <div class="packTag">Rally Positano</div>
+  <h2 id="exportTitle">Export sound pack</h2>
+  <p id="exportName"></p>
+  <label>Render quality <select id="exportQuality"><option value="light">Light · 48 kHz</option><option value="heavy">Heavy · 96 kHz</option></select></label>
+  <p>Idle, acceleration, coast and throttle effects. Includes stereo WAV loops, a sample player and Rally’s original file layout.</p>
+  <progress id="exportProgress" hidden></progress>
+  <p id="exportStatus" role="status"></p>
+  <footer><button id="exportClose" class="btn">Close</button>
+    <button id="exportStart" class="btn">Build sound pack</button>
+    <a id="exportDownload" class="btn" hidden>Download ZIP</a>
+  </footer>
+</dialog>
 
 <div id="brScrim" hidden></div>
 <div id="browser" class="browser" role="dialog" aria-label="Engine library" hidden>
@@ -152,7 +166,7 @@
     <h2 id="noteTitle">Engine Synthesizer</h2>
     <p>Sound is computed from the pressure waves travelling through a simulated engine's cylinders, intake and exhaust. No recordings.</p>
     <p>Each engine is described by its dimensions: bore, stroke, valve timing, firing order and the lengths of its pipes. The simulation burns fuel in each cylinder, moves the gas through the valves and pipes, and what leaves the tailpipe and the intake is the sound you hear. It runs on your own device, tens of thousands of steps a second.</p>
-    <p><span class="ecount">61</span> engines, 35 of them modelled on real ones from published specifications. Bore, stroke, firing order, power and torque are public; cam timing, valve sizes and pipe lengths rarely are, so those are estimated and tuned until each engine makes its published power and torque. Nobody has yet compared them by ear with the real engines, so treat it as a careful toy, not a measurement. Each engine's details in the library list what was estimated and link the sources.</p>
+    <p>The library includes <span class="ecount">90</span> engines. We modelled <span id="realCount">64</span> of them from published specifications. The engine details list sources and estimates, including cam timing, valve sizes and pipe lengths where data was unavailable. Matching published power and torque alone cannot tell us how closely the sound matches a real car.</p>
     <h3>Credits</h3>
     <p>The picture is drawn with <a href="https://threejs.org/" target="_blank" rel="noopener noreferrer">three.js</a> (MIT licence). The approach, making sound by simulating the physics rather than playing samples, was inspired by the <a href="https://github.com/jamesondh/chimera-vocal-synth" target="_blank" rel="noopener noreferrer">Chimera vocal synthesizer</a>.</p>
     <!-- end of About copy -->

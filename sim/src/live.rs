@@ -263,6 +263,48 @@ pub unsafe extern "C" fn es_header_len(l: *const Live) -> usize {
 pub unsafe extern "C" fn es_process(l: *mut Live, out: *mut f32, frames: usize) {
     (*l).process(std::slice::from_raw_parts_mut(out, frames * 2));
 }
+
+/// Offline bank capture. Keep es_process and the live mixer identical to playback.
+#[no_mangle]
+pub unsafe extern "C" fn es_bake_hold(l: *mut Live, rpm: f64) -> bool {
+    let s = &mut (*l).sys;
+    if !(s.spec.idle..=s.spec.redline).contains(&rpm) {
+        return false;
+    }
+    s.mode = Mode::Dyno;
+    s.omega = rpm * PI / 30.0;
+    true
+}
+
+/// Finish a warmed, disposable dyno session with a throttle transition.
+/// Return the intake (or just the vent microphone) and exhaust separately,
+/// in pascals. No ongoing engine bed in the valve shot. Do not call
+/// es_process again after filtering the microphone list.
+/// # Safety
+/// l must be a live session and out must hold 2 * frames writable floats.
+#[no_mangle]
+pub unsafe extern "C" fn es_bake_event(l: *mut Live, out: *mut f32, frames: usize, vent: bool) {
+    let live = &mut *l;
+    if vent {
+        live.sys.sources.retain(|s| s.stem == 0 || s.jet);
+        live.sys.set_whistle(0.0);
+        for t in &mut live.sys.turbos {
+            t.wh_q = 0.0;
+        }
+    }
+    let mut intake = Decim::new(live.k);
+    let mut exhaust = Decim::new(live.k);
+    for frame in std::slice::from_raw_parts_mut(out, frames * 2).chunks_exact_mut(2) {
+        for _ in 0..live.k {
+            live.move_throttle();
+            let [left, right, air, _] = live.sys.advance();
+            if let (Some(a), Some(e)) = (intake.push(air), exhaust.push(0.5 * (left + right))) {
+                frame[0] = a as f32;
+                frame[1] = e as f32;
+            }
+        }
+    }
+}
 #[no_mangle]
 pub unsafe extern "C" fn es_frame_ptr(l: *const Live) -> *const f32 {
     (*l).frame.as_ptr()
