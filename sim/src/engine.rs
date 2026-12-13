@@ -470,16 +470,14 @@ pub struct Drive {
     pub down_rpm: f64,
     /// 0..1
     pub brake: f64,
-    /// clutch fully engaged (engine speed tied to road speed)
+    /// Clutch fully engaged (engine speed tied to the driven wheels, which may slip).
     pub locked: bool,
-    /// slipping clutch: most torque it passes at full throttle, N m per litre of displacement
-    /// (scaled by the throttle), and how fast its torque rises with slip, N m per rad/s
+    /// Fully clamped torque capacity per litre, N m/L.
     pub clutch_nm_per_l: f64,
+    /// Clutch torque slope, N m per rad/s.
     pub clutch_gain: f64,
-    /// engine speed the slipping clutch holds the engine at while the car is slower than that,
-    /// rad/s; the clutch locks once road speed reaches it. 0 (the generic car): the clutch pulls
-    /// the engine towards road speed and locks within 2% of it
-    pub clutch_launch: f64,
+    /// Crank speed above idle for rated torque at zero slip, rad/s (vehicle launches).
+    pub clutch_span: f64,
     /// share of the engine's torque that reaches the wheels (1 for the generic car)
     pub eta: f64,
     /// most drive force the tyres pass before they spin, N (infinite for the generic car, which
@@ -501,23 +499,8 @@ pub struct Drive {
 pub const OCCUPANT_KG: f64 = 80.0;
 /// A race car's driver, kg (estimate).
 pub const RACE_DRIVER_KG: f64 = 75.0;
-/// With a vehicle block the slipping clutch acts like a driver launching the car: it holds the
-/// engine near a launch speed (launch_rpm) until road speed catches up, then locks; this share of
-/// the redline is that speed when the engine has no published peak-torque speed (estimate).
-pub const LAUNCH_SHARE: f64 = 0.4;
-
-/// Engine speed the launching clutch holds, rpm (estimate; docs/physics.md, "Vehicles in Drive"): a driver
-/// launching hard holds the engine near its torque peak, so the published peak-torque speed,
-/// kept between 1.5 x idle and 0.7 x redline; without one, LAUNCH_SHARE x redline (at least 1.5 x idle).
-pub fn launch_rpm(s: &EngineSpec) -> f64 {
-    let lo = 1.5 * s.idle;
-    match s.published.as_ref().map_or(0.0, |p| p.torque_rpm) {
-        r if r > 0.0 => r.clamp(lo, (0.7 * s.redline).max(lo)),
-        _ => (LAUNCH_SHARE * s.redline).max(lo),
-    }
-}
-/// ... and it slips this share of the redline above its target when passing the published peak torque.
-pub const LAUNCH_SLIP: f64 = 0.03;
+/// Estimated driver take-up range as a fraction of the usable rev range.
+const CLUTCH_SPAN_SHARE: f64 = 0.28;
 /// Driveline efficiency, engine to wheels: cars and race cars, chain-drive motorcycles (estimates).
 pub const DRIVELINE_CAR: f64 = 0.85;
 pub const DRIVELINE_BIKE: f64 = 0.90;
@@ -566,6 +549,17 @@ pub fn tyre_mu(v: &crate::spec::VehicleSpec) -> f64 {
 }
 
 impl Drive {
+    /// Estimated driver control during take-off, for vehicles with a tyre model.
+    /// Apply more clamp load as revs rise above idle, with extra damping for
+    /// large speed differences. The pedal limits capacity near closed throttle
+    /// so the car stays put at idle. All speeds are referred to the crank.
+    fn launch_torque(&self, omega: f64, idle: f64, road: f64, pedal: f64, litres: f64) -> f64 {
+        let clamp = self.clutch_gain * (omega - idle).max(0.0);
+        let slip = (omega - road).max(0.0);
+        let capacity = self.clutch_nm_per_l * litres * (pedal * 3.0).min(1.0);
+        (clamp * (1.0 + slip / self.clutch_span)).min(capacity)
+    }
+
     /// Exchange an impulse, measured on the engine shaft, with the road
     /// inertia reflected through the *new* gear. At fraction one the two
     /// speeds coincide. The missing relative kinetic energy is clutch heat.
@@ -608,7 +602,7 @@ impl Drive {
             let gears = vec![3.2, 2.05, 1.45, 1.1, 0.88, 0.72];
             let gear = gear.min(gears.len() - 1);
             let v = omega * 0.32 / (gears[gear] * final_drive);
-            return Drive { mass, wheel_r: 0.32, final_drive, gears, shift_rpm: 0.96 * s.redline, shift_time: 0.18, gear, v, shifting: 0.0, cda: 0.68, auto: false, down_rpm: 0.0, brake: 0.0, locked: true, clutch_nm_per_l: 130.0, clutch_gain: 1.5, clutch_launch: 0.0, eta: 1.0, grip: f64::INFINITY, t_avg: 0.0, grip_hl: 0.0, mu: 0.0, tc: 1.0 };
+            return Drive { mass, wheel_r: 0.32, final_drive, gears, shift_rpm: 0.96 * s.redline, shift_time: 0.18, gear, v, shifting: 0.0, cda: 0.68, auto: false, down_rpm: 0.0, brake: 0.0, locked: true, clutch_nm_per_l: 130.0, clutch_gain: 1.5, clutch_span: 0.0, eta: 1.0, grip: f64::INFINITY, t_avg: 0.0, grip_hl: 0.0, mu: 0.0, tc: 1.0 };
         };
         let kind = veh.kind.as_str();
         let mass = veh.curb_kg + if kind == "race car" { RACE_DRIVER_KG } else { OCCUPANT_KG };
@@ -663,6 +657,7 @@ impl Drive {
         let litres = s.disp() * 1000.0;
         let t_ref = s.published.as_ref().map_or(0.0, |p| p.torque_nm);
         let t_ref = if t_ref > 0.0 { t_ref } else { 105.0 * litres };
+        let clutch_span = CLUTCH_SPAN_SHARE * (w_red - s.idle * PI / 30.0).max(1.0);
         // driven wheels: static share of the weight on them, and weight transfer under acceleration
         let mu = tyre_mu(veh);
         let (share, grip_hl, mu_eff) = match (kind, veh.driven.as_deref()) {
@@ -690,8 +685,8 @@ impl Drive {
             brake: 0.0,
             locked: true,
             clutch_nm_per_l: 130.0 * t_ref / (105.0 * litres),
-            clutch_gain: t_ref / (LAUNCH_SLIP * w_red),
-            clutch_launch: launch_rpm(s) * PI / 30.0,
+            clutch_gain: t_ref / clutch_span,
+            clutch_span,
             eta: if kind == "motorcycle" { DRIVELINE_BIKE } else { DRIVELINE_CAR },
             grip: mu_eff * mass * 9.81 * share,
             t_avg: 0.0,
@@ -2111,6 +2106,25 @@ impl System {
                     // accelerating force), solved for the force; d.grip is mu x the static load
                     let grip = (d.grip - d.mu * d.grip_hl * resist) / (1.0 - d.mu * d.grip_hl);
                     d.t_avg += (t_net - d.t_avg) * (dt / 0.03).min(1.0);
+                    if !d.locked {
+                        let road = d.v * k;
+                        let t_c = d.launch_torque(self.omega, idle_w, road, self.throttle_cmd, self.spec.disp() * 1000.0);
+                        let force = (d.eta * t_c * k).min(grip);
+                        // Invert the rising side of the tyre curve. Hand off at matching
+                        // shaft speeds without forcing tyre slip to zero at clutch lock.
+                        let shaft = road / (1.0 - TYRE_SLIP_PEAK * force / grip);
+                        if shaft >= self.omega && shaft > 1.02 * idle_w {
+                            d.locked = true;
+                        } else {
+                            self.omega += dt * (t_net - t_c) / self.spec.inertia;
+                            d.v = (d.v + dt * (force - resist) / d.mass).max(0.0);
+                            // Reduce throttle twice as fast as we restore it during take-off
+                            // to limit wheelspin as the clutch locks.
+                            let margin = 1.0 - d.eta * d.t_avg.max(0.0) * k / grip.max(1.0);
+                            let rate = if margin < 0.0 { 2.0 * TC_RATE } else { TC_RATE };
+                            d.tc = (d.tc + dt * rate * margin).clamp(0.05, 1.0);
+                        }
+                    }
                     if d.locked {
                         // clutch closed: the driven wheels turn with the engine and the tyres pass
                         // a force that grows with their slip up to the peak (tyre_force)
@@ -2133,21 +2147,6 @@ impl System {
                         } else if self.omega < 0.92 * idle_w {
                             d.locked = false;
                         }
-                    } else {
-                        // slipping clutch (pulling away), the engine held near its launch speed: the
-                        // engine carries the clutch's torque and the car gets what the tyres pass,
-                        // at most their peak force; any more spins them
-                        let w_v = d.v * k;
-                        let t_max = self.throttle_cmd * d.clutch_nm_per_l * self.spec.disp() * 1000.0;
-                        let t_c = (d.clutch_gain * (self.omega - w_v.max(d.clutch_launch))).clamp(0.0, t_max);
-                        self.omega += dt * (t_net - t_c) / self.spec.inertia;
-                        d.v = (d.v + dt * ((d.eta * t_c * k).min(grip) - resist) / d.mass).max(0.0);
-                        // traction control holds what the engine pushes with at the tyres' peak
-                        d.tc = (d.tc + dt * TC_RATE * (1.0 - d.eta * d.t_avg.max(0.0) * k / grip.max(1.0))).clamp(0.05, 1.0);
-                        if (w_v >= 0.98 * self.omega || w_v >= d.clutch_launch) && w_v > 1.02 * idle_w {
-                            d.locked = true;
-                            self.stats.sync_heat += d.synchronize(&mut self.omega, self.spec.inertia, 1.0);
-                        }
                     }
                 } else if d.locked {
                     let i_tot = self.spec.inertia + d.mass * d.wheel_r * d.wheel_r / (g * g);
@@ -2168,10 +2167,10 @@ impl System {
                     let w_v = d.v * g / d.wheel_r;
                     let thr = self.throttle_cmd;
                     let t_max = thr * d.clutch_nm_per_l * self.spec.disp() * 1000.0;
-                    let t_c = (d.clutch_gain * (self.omega - w_v.max(d.clutch_launch))).clamp(0.0, t_max);
+                    let t_c = (d.clutch_gain * (self.omega - w_v)).clamp(0.0, t_max);
                     self.omega += dt * (t_net - t_c) / self.spec.inertia;
                     d.v = (d.v + dt * (t_c * g / d.wheel_r - resist) / d.mass).max(0.0);
-                    if (w_v >= 0.98 * self.omega || (d.clutch_launch > 0.0 && w_v >= d.clutch_launch)) && w_v > 1.02 * idle_w {
+                    if w_v >= 0.98 * self.omega && w_v > 1.02 * idle_w {
                         d.locked = true;
                         self.stats.sync_heat += d.synchronize(&mut self.omega, self.spec.inertia, 1.0);
                     }

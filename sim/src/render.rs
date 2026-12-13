@@ -319,7 +319,7 @@ pub fn run(scene_path: &str, out_dir: &str) -> Result<(), Box<dyn std::error::Er
                 locked: true,
                 clutch_nm_per_l: 130.0,
                 clutch_gain: 1.5,
-                clutch_launch: 0.0,
+                clutch_span: 0.0,
                 eta: 1.0,
                 grip: f64::INFINITY,
                 t_avg: 0.0,

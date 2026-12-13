@@ -363,3 +363,41 @@ pub unsafe extern "C" fn es_set_whistle(l: *mut Live, x: f64) {
 pub unsafe extern "C" fn es_set_limiter(l: *mut Live, spark: u32) {
     (*l).sys.limiter_kind = if spark != 0 { Limiter::SparkCut } else { Limiter::FuelCut };
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ls9_launch_builds_revs_before_the_normal_upshift() {
+        let mut live = Live::new(&serde_json::json!({"engine":"gm_ls9","overrides":{}}), 0, 0.).unwrap();
+        live.set_drive(true);
+        let mut block = [0.; 256]; // stereo, 375 callbacks per second
+        for _ in 0..375 {
+            live.process(&mut block);
+        }
+        live.throttle_target = 1.;
+        let mut early_rpm = 0.;
+        let mut locked = false;
+        for i in 1..=375 * 6 {
+            live.process(&mut block);
+            let Mode::Drive(d) = &live.sys.mode else { unreachable!() };
+            let rpm = live.sys.rpm();
+            assert!(rpm > live.sys.spec.idle * 0.8 && block.iter().all(|v| v.is_finite()));
+            if i == 375 / 2 {
+                early_rpm = rpm;
+            }
+            if i == 375 * 2 {
+                // The old launch held ~3950 rpm from 0.4 through 2.4 seconds.
+                assert!(rpm > early_rpm + 400., "launch plateau: {early_rpm} to {rpm} rpm");
+                assert!(d.locked && d.gear == 0 && d.v > 10.);
+            }
+            if d.gear == 1 {
+                assert!(locked && rpm >= 0.95 * live.sys.spec.redline);
+                return;
+            }
+            locked |= d.locked;
+        }
+        panic!("no automatic upshift");
+    }
+}

@@ -323,3 +323,40 @@ fn merged_exhaust_conserves_mass_upstream_of_the_outlet() {
         );
     }
 }
+
+#[test]
+fn progressive_clutch_uses_pedal_and_load_without_creeping_at_idle() {
+    // Run from rest in Drive. The LS9 used to jump to ~3850 rpm and hold
+    // there even at a quarter pedal. A small bike exercises the same path.
+    for name in ["gm_ls9", "ducati_1098_testastretta"] {
+        let sp = spec::preset(name).unwrap();
+        let mut s = System::build(&sp, &quality(LIGHT), 71);
+        let mut d = Drive::for_engine(&sp, 0, 0.);
+        d.locked = false;
+        s.mode = Mode::Drive(d);
+        for _ in 0..48000 {
+            s.advance();
+        }
+        assert!(matches!(&s.mode, Mode::Drive(d) if !d.locked && d.v == 0.));
+
+        s.throttle_cmd = 0.25;
+        let mut locks = 0;
+        for _ in 0..96000 {
+            let Mode::Drive(d) = &s.mode else { unreachable!() };
+            let locked = d.locked;
+            let before = s.rpm();
+            s.advance();
+            let Mode::Drive(d) = &s.mode else { unreachable!() };
+            assert!(s.rpm().is_finite() && s.rpm() > 0.6 * sp.idle, "{name} stalled");
+            if !locked {
+                assert!(s.rpm() < 0.5 * sp.redline, "{name} flared before lock");
+                if d.locked {
+                    locks += 1;
+                    assert!((s.rpm() - before).abs() < 5., "{name} snapped into lock");
+                }
+            }
+        }
+        assert_eq!(locks, 1, "{name}");
+        assert!(matches!(&s.mode, Mode::Drive(d) if d.locked && d.v > 3.));
+    }
+}

@@ -722,7 +722,7 @@ fn main() {
             let (m1, m2, m3, m4) = (mu_of(r#"{"name":"Old car (1950)","curb_kg":1900,"gear_count":3,"tyre":"8.00-15"}"#), mu_of(r#"{"name":"Car (1988)","curb_kg":1200,"gear_count":5,"tyre":"205/55 VR15"}"#), mu_of(r#"{"name":"Car (2008)","curb_kg":1500,"gear_count":6,"tyre":"P285/35ZR19"}"#), mu_of(r#"{"name":"Car (1978)","curb_kg":900,"gear_count":4,"tyre":"5.20-13"}"#));
             check("tyre grip by era", m1 == 0.85 && m2 == 1.0 && m3 == 1.15 && m4 == 0.85, format!("1950 bias-ply {m1}, 1988 radial {m2}, 2008 ZR {m3}, 1978 bias-ply {m4}"));
             let g = Drive::for_engine(&base, 2, 400.0);
-            check("no vehicle: the generic car", base.vehicle.is_none() && g.gears == vec![3.2, 2.05, 1.45, 1.1, 0.88, 0.72] && g.wheel_r == 0.32 && g.cda == 0.68 && g.clutch_launch == 0.0 && g.clutch_gain == 1.5 && g.clutch_nm_per_l == 130.0 && g.eta == 1.0 && g.grip.is_infinite() && g.tc == 1.0, format!("{:.0} kg, final drive {:.3}", g.mass, g.final_drive));
+            check("no vehicle: the generic car", base.vehicle.is_none() && g.gears == vec![3.2, 2.05, 1.45, 1.1, 0.88, 0.72] && g.wheel_r == 0.32 && g.cda == 0.68 && g.clutch_span == 0.0 && g.clutch_gain == 1.5 && g.clutch_nm_per_l == 130.0 && g.eta == 1.0 && g.grip.is_infinite() && g.tc == 1.0, format!("{:.0} kg, final drive {:.3}", g.mass, g.final_drive));
             if fails > 0 {
                 eprintln!("{fails} library check(s) failed");
                 std::process::exit(1);
