@@ -468,7 +468,18 @@ impl Blower {
             0.0
         };
 
-        self.case_q = housing_pa + aero_pa + bp_pa + gear_pa;
+        // A bypassed twin-screw still internally compresses each pocket.
+        // Its discharge spikes overstate housing radiation when unloaded.
+        // Follow the actual bypass diaphragm, retaining the separate air rush.
+        let coupling = if self.kind_screw {
+            self.bypass.as_ref().map_or(1., |bp| {
+                let boost = smooth((vols[bp.sense].p() - 0.85 * P_ATM) / (0.45 * P_ATM));
+                0.04 + 0.96 * boost * (1. - bp.x).powi(2)
+            })
+        } else {
+            1.
+        };
+        self.case_q = coupling * housing_pa + aero_pa + bp_pa + coupling * gear_pa;
         w_crank
     }
 

@@ -364,6 +364,7 @@ async function startEngine(resumed) {
     loadFailed('The engine could not start', e);
     return;
   }
+  S.engine.setListener?.(Number(document.querySelector('[data-listener].on').dataset.listener));
   const master = S.ctx.createGain();
   master.gain.value = 0.8;
   S.analyser = S.ctx.createAnalyser();
@@ -951,6 +952,15 @@ function initWorkshop() {
     $(id).addEventListener('input', labelWorkshop);
     $(id).addEventListener('change', applyWorkshop);   // fires on release
   }
+  $('listener').hidden = S.mock;
+  const positions = document.querySelectorAll('[data-listener]');
+  for (const button of positions) button.onclick = () => {
+    S.engine?.setListener?.(Number(button.dataset.listener));
+    for (const other of positions) {
+      other.classList.toggle('on', other === button);
+      other.setAttribute('aria-pressed', String(other === button));
+    }
+  };
   $('wsMuffler').addEventListener('change', applyWorkshop);
   $('wsReset').onclick = () => { S.wsValues = null; syncWorkshop(); resetFuel(); pickEngine(S.name, {}); };
   for (const b of document.querySelectorAll('[data-crank]')) b.onclick = () => { if (b.dataset.crank !== S.name) pickEngine(b.dataset.crank); };

@@ -48,6 +48,7 @@
   "evo": 61.0,
   "evc": 35.0,
   "itb": true,
+  "lfa_intake": true,
   "runner_len": 0.285,
   "runner_d": 0.052,
   "primary_len": [
@@ -62,6 +63,8 @@
     0.88,
     0.88
   ],
+  "header_blowdown_gain": 1.0,
+  "muffler_bypass_rpm": 3000,
   "primary_d": 0.039,
   "groups": [
     [
@@ -130,7 +133,7 @@
       "what": "km77 (Spanish car magazine) technical description of the LFA; exhaust valve behaviour."
     }
   ],
-  "notes": "Sourced: bore, stroke, compression, 72-degree bank with five shared crank pins and even 72-degree firing, four valves per cylinder, ten individual throttles, equal-length exhaust manifolds into a dual exhaust, 9000 rpm maximum. The firing ORDER and cylinder numbering were not found: the order used (1-6-5-10-2-7-3-8-4-9, cylinders 1-5 on one bank) is assumed; any order that fires evenly with shared pins gives the same pulse spacing, and with equal-length pipes the choice does not change the modelled sound. Estimated, not sourced: rod length, valve diameters and lifts, cam timing and duration (dual variable timing on the real engine; one fixed timing is used), intake tract length and diameter, exhaust primary and pipe sizes, the cross-over between banks, idle speed. The surge tank the real throttles breathe from is not modelled: individual throttles open to the air here. Left to the simulator's defaults: collector volume, muffler, flywheel inertia. Also estimates: friction_scale, heat_q, burn_scale (the simulator's friction, heat-release and burn-rate scales), set with the other estimated fields so that simulated torque and power come near the published figures; no sourced number was changed.",
+  "notes": "Sourced: bore, stroke, compression, 72-degree bank with five shared crank pins and even 72-degree firing, four valves per cylinder, ten individual throttles, equal-length exhaust manifolds into a dual exhaust, 9000 rpm maximum. The firing ORDER and cylinder numbering were not found: the order used (1-6-5-10-2-7-3-8-4-9, cylinders 1-5 on one bank) is assumed; any order that fires evenly with shared pins gives the same pulse spacing, and with equal-length pipes the choice does not change the modelled sound. Estimated, not sourced: rod length, valve diameters and lifts, cam timing and duration (dual variable timing on the real engine; one fixed timing is used), intake tract length and diameter, exhaust primary and pipe sizes, the cross-over between banks, idle speed. The surge tank and cabin duct are acoustic estimates. The individual throttles still draw from ambient air in the gas solver. Left to the simulator's defaults: collector volume, muffler, flywheel inertia. Also estimates: friction_scale, heat_q, burn_scale (the simulator's friction, heat-release and burn-rate scales), set with the other estimated fields so that simulated torque and power come near the published figures; no sourced number was changed.",
   "in_valve_d": 0.0356,
   "ex_valve_d": 0.028800000000000003,
   "in_lift": 0.0119,

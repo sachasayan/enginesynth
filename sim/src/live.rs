@@ -16,23 +16,55 @@ const FRAME_RATE: f64 = 60.0;
 // differences at rounding level). The plain names stay at 13 and 14.
 const QUALITIES: [&str; 15] = ["live48+W+m+r", "live96+W+m+r", "live48", "live96", "live48+w", "live48+W+f", "live96+W+f", "live48+W+m", "live96+W+m", "live48+W+f+m", "live96+W+f+m", "live48+W+m+r", "live96+W+m+r", "live48+W", "live96+W"];
 
+// A step at the throttle sends separate pressure fronts down the
+// intake and exhaust. Catch brief overloads before the slower level
+// follower responds. The simulation and its microphone taps stay raw.
+#[derive(Default)]
+struct ThrottleTransient {
+    previous: f64,
+    movement: f64,
+    power: f64,
+}
+
+impl ThrottleTransient {
+    fn gain(&mut self, l: f64, r: f64, throttle: f64) -> f64 {
+        // Stereo-linked detector at 48 kHz, after decimation.
+        let change = (throttle - self.previous).abs();
+        self.previous = throttle;
+        let decay = |seconds: f64| (-1. / (RATE as f64 * seconds)).exp();
+        self.movement = (self.movement * decay(0.035) + change).min(1.);
+        let power = (l * l + r * r) * 0.5;
+        let tau = if power > self.power { 0.00055 } else { 0.016 };
+        self.power += (power - self.power) * (1. - decay(tau));
+        // Limit only the excess over -14 dBFS, leaving normal pulses alone.
+        let limit = 0.20;
+        if self.movement <= 0.05 || self.power <= limit * limit {
+            return 1.;
+        }
+        let weight = ((self.movement - 0.05) / 0.22).min(1.);
+        1. - weight * (1. - limit / self.power.sqrt())
+    }
+}
+
 pub struct Live {
     sys: System,
     k: usize,
     rate: f64,
-    dec: [Decim; 2],
+    dec: [Decim; 4],
+    listener: crate::listener::Listener,
     samples: Vec<usize>,
     header: Vec<u8>,
     frame: Vec<f32>,
     frame_seq: u32,
     strobe: Strobe,
     inner: u64,
+    transient: Option<ThrottleTransient>,
     throttle_target: f64,
     throttle_stage: f64,
     throttle_alpha: f64,
     env: Level,
     mix: AcousticMix,
-    level: f64,
+    reference: f64,
     fade: f64,
 }
 
@@ -70,19 +102,21 @@ impl Live {
             sys,
             k,
             rate: q.rate,
-            dec: [Decim::new(k), Decim::new(k)],
+            dec: std::array::from_fn(|_| Decim::new(k)),
+            listener: crate::listener::Listener::with_intake_duct(s.lfa_intake),
             samples,
             header: serde_json::to_vec(&header).ok()?,
             frame,
             frame_seq: 0,
             strobe,
             inner: 0,
+            transient: (!s.itb && s.boost.is_none()).then(ThrottleTransient::default),
             throttle_target: 0.0,
             throttle_stage: 0.0,
             throttle_alpha: 1.0 - (-1.0 / (0.0015 * q.rate)).exp(),
             env: Level::default(),
             mix: AcousticMix::default(),
-            level: 4.0,
+            reference: crate::listening_levels::reference(name),
             fade: 0.0,
         })
     }
@@ -106,7 +140,7 @@ impl Live {
     /// Fill `out` (interleaved stereo, 48 kHz) with the next block.
     pub fn process(&mut self, out: &mut [f32]) {
         for fr in out.chunks_exact_mut(2) {
-            let mut stereo = [0.0; 2];
+            let mut stems = [0.0; 4];
             for _ in 0..self.k {
                 self.move_throttle();
                 let o = self.sys.advance();
@@ -117,30 +151,31 @@ impl Live {
                     self.frame_seq = self.frame_seq.wrapping_add(1);
                 }
                 let qt = prof::lap(cat::STROBE, qt);
-                // The FIR is linear. Mix first so only two channels need filtering.
-                let centre = 0.707 * (0.65 * o[2] + 1.0 * o[3]);
-                for c in 0..2 {
-                    if let Some(v) = self.dec[c].push(o[c] + centre) {
-                        stereo[c] = v;
+                for c in 0..4 {
+                    if let Some(v) = self.dec[c].push(o[c]) {
+                        stems[c] = v;
                     }
                 }
                 prof::lap(cat::DECIM, qt);
             }
             let qt = prof::now();
+            let stereo = self.listener.process(stems);
             let [mut l, mut r] = self.mix.process(stereo[0], stereo[1]);
             if !(l.is_finite() && r.is_finite()) {
                 l = 0.0;
                 r = 0.0;
             }
-            // Gentler level riding (0.32 compression ratio instead of 0.50) preserves real
-            // load/idle dynamic punch while keeping headroom clean before soft saturation.
-            let rms = self.env.rms(l, r);
-            if rms > self.level {
-                self.level += (rms - self.level) * 0.0005;
+            // Fixed stock reference preserves sustained load differences. The
+            // attack-biased detector reads above RMS. Lift quiet passages
+            // modestly and compress harder only for exceptional overshoots.
+            let ratio = self.env.rms(l, r) / self.reference;
+            let g = 0.14 / self.reference * ratio.clamp(0.04, 3.).powf(-0.22)
+                * (3. / ratio.max(3.)).powf(0.75);
+            let g = if let Some(transient) = &mut self.transient {
+                g * transient.gain(l * g, r * g, self.sys.throttle_cmd)
             } else {
-                self.level += (rms.max(1.0) - self.level) * 0.000002;
-            }
-            let g = (rms.max(0.015 * self.level) / self.level).powf(-0.28).min(12.0) * 0.25 / self.level;
+                g
+            };
             self.fade = (self.fade + 1.0 / 2400.0).min(1.0);
             fr[0] = (soft_limit(l * g) * self.fade) as f32;
             fr[1] = (soft_limit(r * g) * self.fade) as f32;
@@ -328,6 +363,11 @@ pub unsafe extern "C" fn es_frame_seq(l: *const Live) -> u32 {
 pub unsafe extern "C" fn es_rpm(l: *const Live) -> f64 {
     (*l).sys.rpm()
 }
+/// 0 balanced, 1 rear, 2 engine bay, 3 cabin.
+#[no_mangle]
+pub unsafe extern "C" fn es_set_listener(l: *mut Live, index: usize) {
+    (*l).listener.select(index);
+}
 #[no_mangle]
 pub unsafe extern "C" fn es_set_throttle(l: *mut Live, x: f64) {
     if x.is_finite() {
@@ -416,6 +456,75 @@ pub unsafe extern "C" fn es_set_limiter(l: *mut Live, spark: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn throttle_transient_requires_both_motion_and_high_level() {
+        let mut detector = ThrottleTransient::default();
+        for _ in 0..4800 {
+            assert_eq!(detector.gain(0.9, -0.8, 0.), 1.);
+        }
+        let mut quiet = ThrottleTransient::default();
+        for i in 0..9600 {
+            let throttle = (i as f64 / 400.).min(1.);
+            assert_eq!(quiet.gain(0.11, -0.07, throttle), 1.);
+            let gain = detector.gain(0.9, -0.8, throttle);
+            assert!(gain > 0. && gain <= 1.);
+            if i == 400 {
+                assert!(gain < 0.3);
+            }
+            if i > 8000 {
+                assert_eq!(gain, 1.);
+            }
+        }
+    }
+
+    #[test]
+    fn plenum_peak_control_preserves_revs_and_steady_output() {
+        let req = serde_json::json!({"engine":"cadillac_v16_452"});
+        let mut live = Live::new(&req, 0, 1300.).unwrap();
+        let mut original = Live::new(&req, 0, 1300.).unwrap();
+        original.transient = None;
+        let mut peaks = [0f32; 2];
+        for i in 0..300 {
+            let command = if i < 150 { 0.14 } else { 1. };
+            let mut block = [0.; 192];
+            for (session, peak) in [&mut live, &mut original].into_iter().zip(&mut peaks) {
+                session.sys.mode = Mode::Dyno;
+                session.throttle_target = command;
+                session.process(&mut block);
+                if (150..170).contains(&i) {
+                    *peak = block.iter().fold(*peak, |max, x| max.max(x.abs()));
+                }
+            }
+            assert_eq!(live.sys.torque, original.sys.torque);
+            assert_eq!(live.sys.omega, original.sys.omega);
+            if i > 250 {
+                assert!(live.transient.as_ref().unwrap().movement < 0.05);
+            }
+        }
+        assert!(peaks[0] < 0.8 * peaks[1], "{peaks:?}");
+    }
+
+    #[test]
+    fn turbo_load_is_audible_and_release_returns_to_baseline() {
+        let req = serde_json::json!({"engine":"honda_k20c1","overrides":{}});
+        let mut live = Live::new(&req, 0, 3500.).unwrap();
+        live.sys.mode = Mode::Dyno;
+        let mut block = [0.; 256];
+        let [light, full, back] = [0.1, 1., 0.1].map(|throttle| {
+            live.throttle_target = throttle;
+            let mut energy = 0.;
+            for i in 0..1125 {
+                live.process(&mut block);
+                if i >= 750 {
+                    energy += block.iter().map(|&v| f64::from(v).powi(2)).sum::<f64>();
+                }
+            }
+            10. * (energy / 96000.).log10()
+        });
+        assert!(full - light > 2., "{light} to {full} dBFS");
+        assert!((back - light).abs() < 0.5, "{light} to {back} dBFS");
+    }
 
     #[test]
     fn ls9_launch_builds_revs_before_the_normal_upshift() {

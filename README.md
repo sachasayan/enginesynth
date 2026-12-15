@@ -49,11 +49,11 @@ This is an overview. [docs/physics.md](docs/physics.md) gives the equations and 
 These parts are stand-ins rather than physics:
 
 - Each cylinder or rotary chamber has an independent exhaust turbulence signal. Its strength and bandwidth follow the upstream gas state and the opening area. The model also includes jet noise at each tailpipe.
-- Structure noise: the rate of cylinder pressure rise ringing three invented "block" resonances, mixed low.
+- Structure noise combines five estimated block resonances, combustion bursts, valve impacts, continuous mechanical noise and a fan on selected air-cooled engines.
 - Turbo whistle, described above.
 - A treble loss in the characteristic pipes, fitted to match the grid solver; without it, shocks that are real in the model reach the tailpipe and radiate as clicks.
 - The idle control, rev limiter and overrun fuel cut imitate an engine computer.
-- The mix: level riding and a soft clip.
+- The live mix uses a fixed loudness reference for each stock preset, gentle compression and a soft limiter. In **Workshop → Live listening position**, switch between Balanced, Rear, Engine bay and Cabin without restarting the engine. Balanced is the default. The position control affects live playback and browser capture. Sample packs use Balanced and the command-line renderer keeps its own scene mix. See [listening tests](docs/listening.md).
 
 ## Code layout
 
@@ -274,10 +274,10 @@ Matching peak torque and power was reached by tuning estimated fields (cams, val
 
 What the model leaves out or gets wrong, as far as is known:
 
-- **Not compared with recordings.** The output has not been compared numerically with recordings of the real engines. The checks are numerical: spectra, levels, torque, pressures, conservation and stability.
+- **Limited recording data.** The [F20C listening study](docs/listening.md#honda-f20c-engine-bay) compares relative spectral energy against one engine-bay recording with estimated RPM and unknown load. The library lacks controlled vehicle-by-vehicle acoustic validation.
 - **One gas.** γ is fixed at 4/3 for air and burned gas alike, and gas composition is not tracked in the pipes.
 - **Plane waves only.** The pipes are one-dimensional: no bends, no cross-modes, no three-dimensional muffler acoustics. Mufflers are a pipe section (on the grid) or fitted loss terms (on characteristics).
-- **Sound radiation** is from point sources in free air: no directivity, no ground or body reflections, no sound radiated by the engine block except the invented structure-noise stand-in.
+- **Sound radiation** starts with point sources in free air. The listener profiles approximate shielding, propagation and reflections with generic filters. They lack measured vehicle geometry and source directivity.
 - **Combustion** is a single-zone Wiebe burn with an empirical duration. There is no flame model, no knock model (boosted engines may use a simple knock-limited retard), and spark timing follows burn duration rather than a real engine map.
 - **Friction** rises with engine speed regardless of stroke, which penalises short-stroke engines above about 12,000 rpm.
 - **Two-strokes** trap too little of their fresh charge, so tuned two-strokes tend to make less than their published output. There is no power valve.

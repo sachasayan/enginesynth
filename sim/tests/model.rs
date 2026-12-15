@@ -380,3 +380,125 @@ fn secondary_paths_follow_workshop_length_and_validate_groups() {
         assert!(s.clone().finish().is_err());
     }
 }
+
+#[test]
+fn mechanical_gains_preserve_gas_audio_and_random_sequences() {
+    let mut stock = dyno("honda_f20c", LIGHT, 3330.);
+    let mut unity = dyno("honda_f20c", LIGHT, 3330.);
+    for key in ["mechanical_noise_gain", "valve_tick_gain"] {
+        for invalid in [-0.01, 4.1] {
+            assert!(spec::preset("honda_f20c").unwrap()
+                .with_overrides(&serde_json::json!({(key): invalid})).is_err());
+        }
+    }
+    unity.spec.mechanical_noise_gain = 1.;
+    unity.spec.valve_tick_gain = 1.;
+    stock.throttle_cmd = 0.1;
+    unity.throttle_cmd = 0.1;
+    let mut energy = [0.; 2];
+    for _ in 0..12000 {
+        let a = stock.advance();
+        let b = unity.advance();
+        assert_eq!(a[..3], b[..3]);
+        energy[0] += a[3] * a[3];
+        energy[1] += b[3] * b[3];
+    }
+    assert!(energy[0] > 0. && energy[0] < energy[1]);
+    stock.spec.mechanical_noise_gain = 1.;
+    stock.spec.valve_tick_gain = 1.;
+    for _ in 0..2048 {
+        assert_eq!(stock.advance(), unity.advance());
+    }
+}
+
+#[test]
+fn header_sound_tracks_valves_without_changing_engine_state() {
+    for name in ["lexus_1lr_gue", "porsche_carrera_gt_v10"] {
+        let mut voiced = dyno(name, LIGHT, 4800.);
+        let mut spec = spec::preset(name).unwrap();
+        spec.header_blowdown_gain = 0.;
+        let mut standard = System::build(&spec, &quality(LIGHT), 71);
+        standard.mode = Mode::Dyno;
+        standard.omega = voiced.omega;
+        standard.throttle_cmd = 1.;
+        let mut difference = 0.;
+        for i in 0..12000 {
+            if i == 6000 {
+                voiced.throttle_cmd = 0.;
+                standard.throttle_cmd = 0.;
+            }
+            let a = voiced.advance();
+            let b = standard.advance();
+            assert_eq!(voiced.torque, standard.torque);
+            assert_eq!(a[2..], b[2..]);
+            assert!(a.iter().all(|v| v.is_finite()));
+            difference += (a[0] - b[0]).abs();
+        }
+        assert!(difference > 1.);
+    }
+}
+
+#[test]
+fn lfa_bypass_only_changes_exhaust_above_the_threshold() {
+    let spec = spec::preset("lexus_1lr_gue").unwrap();
+    assert_eq!(spec.muffler_bypass_rpm, 3000.);
+    assert!(spec.clone().with_overrides(&serde_json::json!({"muffler_bypass_rpm": -1.})).is_err());
+    let mut on = System::build(&spec, &quality(LIGHT), 71);
+    let mut closed = spec;
+    closed.muffler_bypass_rpm = 0.;
+    let mut off = System::build(&closed, &quality(LIGHT), 71);
+    for sys in [&mut on, &mut off] {
+        sys.mode = Mode::Dyno;
+        sys.throttle_cmd = 1.;
+    }
+    for rpm in [2500., 6500.] {
+        on.omega = rpm * std::f64::consts::PI / 30.;
+        off.omega = on.omega;
+        let mut difference = 0.;
+        for _ in 0..9600 {
+            let a = on.advance();
+            let b = off.advance();
+            assert_eq!(on.torque, off.torque);
+            assert_eq!(a[2..], b[2..]);
+            difference += (a[0] - b[0]).abs();
+        }
+        if rpm < 3000. {
+            assert_eq!(difference, 0.);
+        } else {
+            assert!(difference > 1.);
+        }
+    }
+}
+
+#[test]
+fn lfa_tank_changes_intake_only() {
+    let spec = spec::preset("lexus_1lr_gue").unwrap();
+    assert!(spec.lfa_intake);
+    assert!(spec.clone().with_overrides(&serde_json::json!({"itb": false})).is_err());
+    let mut bare = spec.clone();
+    bare.lfa_intake = false;
+    for level in [LIGHT, "live96+W+m+r"] {
+        let mut on = System::build(&spec, &quality(level), 71);
+        let mut off = System::build(&bare, &quality(level), 71);
+        for sys in [&mut on, &mut off] {
+            sys.mode = Mode::Dyno;
+            sys.omega = 6000. * std::f64::consts::PI / 30.;
+            sys.throttle_cmd = 1.;
+        }
+        let mut difference = 0.;
+        for i in 0..16000 {
+            if i == 10000 {
+                on.throttle_cmd = 0.;
+                off.throttle_cmd = 0.;
+            }
+            let a = on.advance();
+            let b = off.advance();
+            assert_eq!(on.torque, off.torque);
+            assert_eq!(a[..2], b[..2]);
+            assert_eq!(a[3], b[3]);
+            assert!(a[2].is_finite());
+            difference += (a[2] - b[2]).abs();
+        }
+        assert!(difference > 1.);
+    }
+}

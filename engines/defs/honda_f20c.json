@@ -38,6 +38,8 @@
     "ex_lift": 0.0115
   },
   "cam_switch_rpm": 5850,
+  "mechanical_noise_gain": 0.16,
+  "valve_tick_gain": 0.32,
   "runner_len": 0.32,
   "runner_d": 0.05,
   "plenum_vol": 0.0008,

@@ -431,7 +431,8 @@ pub struct Source {
     q_prev: f64,
     /// Flanagan radiation-inductance low-pass state for ITB orifice mouths (Hz > 0 enables it)
     rad_lp: f64,
-    itb_fc: f64,
+    radiation_fc: f64,
+    itb_bank: Option<usize>,
     jet_rng: Rng,
     ic1: f64,
     ic2: f64,
@@ -780,6 +781,8 @@ pub struct System {
     hdr_rasp_svf: Svf,
     hdr_env: f64,
     hdr_rng: Rng,
+    headers: Option<crate::header::Headers>,
+    tank: Option<crate::intake::SurgeTank>,
     pub stats: Stats,
     pub plenum: Option<usize>,
     pub collectors: Vec<usize>,
@@ -881,7 +884,7 @@ impl System {
                 SrcKind::Orifice(i) => 3 * i + 2,
             };
             Source {
-                kind, stem, pan, dist, jet: false, q_prev: 0.0, rad_lp: 0.0, itb_fc: 0.0, ic1: 0.0, ic2: 0.0,
+                kind, stem, pan, dist, jet: false, q_prev: 0.0, rad_lp: 0.0, radiation_fc: 0.0, itb_bank: None, ic1: 0.0, ic2: 0.0,
                 dipole_mid: Svf::default(), dipole_hi: Svf::default(),
                 pulse_env: 0.0,
                 rasp_lo: Svf::default(), rasp_mid: Svf::default(), rasp_hi: Svf::default(),
@@ -1078,14 +1081,17 @@ impl System {
         } else if spec.itb {
             let a_run = PI / 4.0 * spec.runner_d * spec.runner_d;
             // Flanagan open-end radiation inductance corner for a throttle trumpet mouth
-            let itb_fc = (16.0 * C_ATM / (3.0 * PI * PI * spec.runner_d.max(0.02))).clamp(1200.0, 3800.0);
+            let radiation_fc = (16.0 * C_ATM / (3.0 * PI * PI * spec.runner_d.max(0.02))).clamp(1200.0, 3800.0);
             for i in 0..nu {
                 let vi = vols.len();
                 vols.push(Volume::new(&format!("tb{}", i + 1), 0.25 * spec.disp_cyl(), T_ATM));
                 orifs.push(Orifice { a: VRef::Ambient, b: VRef::Vol(vi), area: a_run, throttle: true, mdot: 0.0 });
                 // Velocity stacks sit under hood/air-scoop shielding rather than 1 m free-field on-axis.
                 let mut sr = src(SrcKind::Orifice(orifs.len() - 1), 1, 0.5, 2.4);
-                sr.itb_fc = itb_fc;
+                sr.radiation_fc = radiation_fc;
+                if spec.lfa_intake {
+                    sr.itb_bank = Some(spec.bank[i]);
+                }
                 sources.push(sr);
                 let (rl, rend) = runner_end(&mut vols, &mut in_port, i);
                 let mut p = Pipe::new(&format!("runner{}", i + 1), "runner", &[sec(rl, spec.runner_d * 1.15, spec.runner_d, fi)], q.dx("runner"), End::Volume(vi), rend, T_ATM, 310.0);
@@ -1127,7 +1133,12 @@ impl System {
                 ex_pipe[i] = pipes.len();
                 pipes.push(p);
                 let pan = if nu == 1 { 0.5 } else { 0.15 + 0.7 * i as f64 / (nu - 1) as f64 };
-                sources.push(src(SrcKind::PipeRight(pipes.len() - 1), 0, pan, 1.0));
+                // The exposed stinger has no downstream acoustic filtering.
+                // A gentle, estimated roll-off softens the very short outlet
+                // pulses without changing the reflected wave at the port.
+                let mut sr = src(SrcKind::PipeRight(pipes.len() - 1), 0, pan, 1.0);
+                sr.radiation_fc = 3600.;
+                sources.push(sr);
             }
             vols.push(Volume::new("collector1", 1.0e-3, 600.0)); // unused; keeps the statistics code simple
             collectors.push(vols.len() - 1);
@@ -1472,6 +1483,9 @@ impl System {
             hdr_modes: [Svf::default(); 3],
             hdr_rasp_svf: Svf::default(),
             hdr_env: 0.0,
+            tank: spec.lfa_intake.then(crate::intake::SurgeTank::default),
+            headers: (spec.header_blowdown_gain > 0. && collectors.len() == 2)
+                .then(crate::header::Headers::default),
             hdr_rng: Rng::stream(seed ^ 0x4845_4144, 0),
             stats: Stats::default(),
             plenum,
@@ -2399,6 +2413,7 @@ impl System {
         // microphones: each open end is a monopole, p = rho0 * dQ/dt / (4 pi r)
         let mut out = [0.0f64; 4];
         let fs = 1.0 / dt;
+        let mut intake_banks = [0.; 2];
         let thr_eff = self.throttle_eff.max(1e-4);
         for si in 0..self.sources.len() {
             let (q_raw, jet, intake_flow) = match self.sources[si].kind {
@@ -2423,9 +2438,9 @@ impl System {
                 }
             };
             let s = &mut self.sources[si];
-            let q = if s.itb_fc > 0.0 {
-                // Flanagan radiation inductance low-pass for ITB velocity-stack orifices
-                let a_rad = 1.0 - (-2.0 * PI * s.itb_fc * dt).exp();
+            let q = if s.radiation_fc > 0.0 {
+                // Radiation roll-off at a throttle mouth or expansion-chamber exit
+                let a_rad = 1.0 - (-2.0 * PI * s.radiation_fc * dt).exp();
                 s.rad_lp += a_rad * (q_raw - s.rad_lp);
                 s.rad_lp
             } else {
@@ -2433,6 +2448,10 @@ impl System {
             };
             let mut sig = RHO_ATM * (q - s.q_prev) / dt / (4.0 * PI * s.dist);
             s.q_prev = q;
+            if let Some(bank) = s.itb_bank {
+                // Tap the pressure before the throttle turbulence contribution.
+                intake_banks[bank] += sig;
+            }
             if s.stem == 0 {
                 if let Some((w, d, area)) = jet {
                     // 1. Turbulent thermal-slug phase jitter: simulates local c = sqrt(gamma R T)
@@ -2514,6 +2533,9 @@ impl System {
                 s.hist_n = 0;
             }
         }
+        if let Some(tank) = &mut self.tank {
+            out[2] += tank.correction(intake_banks, dt);
+        }
         let qt = prof::lap(cat::MICS, qt);
         // supercharger casing structural radiation + aero hiss into intake/bay stem
         if !self.machines.is_empty() {
@@ -2585,6 +2607,7 @@ impl System {
         let mut dp_dt = 0.0;
         let mut comb_burst = 0.0;
         let mut valve_imp = 0.0;
+        let mut opening = [0.; 2];
         let omega_now = self.omega;
         for cy in self.cyls.iter_mut() {
             let p = cy.p();
@@ -2601,6 +2624,16 @@ impl System {
                     let jitter = 0.65 + 0.70 * self.mech_rng.uniform();
                     valve_imp += jitter * cy.in_n * cy.in_lift_max * omega_now;
                 }
+                if cy.lift_ex_prev == 0. && cy.lift_ex > 0. {
+                    if let Some(headers) = &mut self.headers {
+                        let pipe = &self.pipes[cy.ex_pipe];
+                        let port = pipe.prim(0).p;
+                        headers.observe_opening(p, port, self.fuel_cut && !cy.fired);
+                        if let Some(bank) = opening.get_mut(pipe.group as usize) {
+                            *bank += ((p - port) / 1e5).clamp(0., 7.);
+                        }
+                    }
+                }
                 if cy.lift_ex_prev > 0.0 && cy.lift_ex == 0.0 {
                     let jitter = 0.65 + 0.70 * self.mech_rng.uniform();
                     valve_imp += 1.20 * jitter * cy.ex_n * cy.ex_lift_max * omega_now;
@@ -2615,6 +2648,15 @@ impl System {
         let dp_acc = dp_dt - self.dp_dt_lp;
         let comb_drive = 0.14 * dp_dt + 2.1 * dp_acc;
 
+        if let Some(headers) = &mut self.headers {
+            if self.sources.iter().any(|s| s.stem == 0) {
+                let delta = self.vols[self.collectors[0]].p() - self.vols[self.collectors[1]].p();
+                headers.process(&mut out, delta, opening, self.spec.header_blowdown_gain, dt);
+                if self.spec.muffler_bypass_rpm > 0. {
+                    headers.bypass(&mut out, rpm, self.spec.muffler_bypass_rpm, dt);
+                }
+            }
+        }
         // Subtle low-Q engine-block structural body (midrange heavily tamed to prevent +30 dB tonal comb)
         let modes: [(f64, f64, f64); 5] = [
             (280.0, 1.5, 0.35),
@@ -2666,7 +2708,9 @@ impl System {
         } else {
             0.0
         };
-        out[3] = blk + cav_sig + seat_tick + mech_bed + fan_sig;
+        // Scale only radiated pressure. Keep the filter and RNG histories identical.
+        out[3] = blk + cav_sig + self.spec.valve_tick_gain * seat_tick
+            + self.spec.mechanical_noise_gain * mech_bed + fan_sig;
         if let Some(a) = pm0 {
             self.prof[4] += a.elapsed().as_nanos() as u64;
         }

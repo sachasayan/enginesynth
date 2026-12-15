@@ -101,6 +101,7 @@ export class CaptureEngine extends EventTarget {
     this._qualityPref = quality;
     this._throttle = 0; this._drive = false; this._auto = true;
     this._phi = 1; this._overrunFuel = 0; this._limiter = 'fuel'; this._liftoffPops = 0;
+    this._listener = 0;
     this._blowoff = null; this._whistle = null; // turbo engines only; null = the engine's own setting
     this.cap = 1024; this.out = x.es_alloc(this.cap * 2 * 4);
     this.gain = 0.8;                          // the page's master gain, ahead of its analysers
@@ -133,6 +134,7 @@ export class CaptureEngine extends EventTarget {
     x.es_set_throttle(l, this._throttle);
     x.es_set_phi(l, this._phi); x.es_set_overrun_fuel(l, this._overrunFuel); x.es_set_limiter(l, this._limiter === 'spark' ? 1 : 0); x.es_set_liftoff_pops(l, this._liftoffPops);
     if (this._blowoff !== null && x.es_set_blowoff) x.es_set_blowoff(l, { none: 0, recirc: 1, vent: 2 }[this._blowoff]);
+    x.es_set_listener(l, this._listener);
     if (this._whistle !== null && x.es_set_whistle) x.es_set_whistle(l, this._whistle);
     this.engine = name; this.overrides = overrides;
     this.header = JSON.parse(text(x, x.es_header_ptr(l), x.es_header_len(l))); this.frame = null;
@@ -180,6 +182,12 @@ export class CaptureEngine extends EventTarget {
   get overrunFuel() { return this._overrunFuel; }
   get limiter() { return this._limiter; }
   get liftoffPops() { return this._liftoffPops; }
+  // 0 balanced, 1 rear, 2 engine bay, 3 cabin. Persists across rebuilds.
+  setListener(value) {
+    if (![0, 1, 2, 3].includes(value)) return;
+    this._listener = value;
+    if (this.l) this.x.es_set_listener(this.l, value);
+  }
   // Turbo blow-off routing ('vent', 'recirc', 'none') and whistle stand-in gain, while running (no-ops on other engines).
   setBlowoff(mode) { if (!['vent', 'recirc', 'none'].includes(mode)) return; this._blowoff = mode; if (this.l && this.x.es_set_blowoff) this.x.es_set_blowoff(this.l, { none: 0, recirc: 1, vent: 2 }[mode]); }
   setWhistle(v) { v = Number(v); if (!Number.isFinite(v)) return; this._whistle = clamp(v, 0, 16); if (this.l && this.x.es_set_whistle) this.x.es_set_whistle(this.l, this._whistle); }

@@ -81,6 +81,15 @@
 
 <aside id="workshop" class="panel" inert>
   <h2>Workshop</h2>
+  <div class="row seg" id="listener">
+    <label>Live listening position</label>
+    <div class="segs" role="group" aria-label="Live listening position">
+      <button data-listener="0" aria-pressed="true" class="on">Balanced</button>
+      <button data-listener="1" aria-pressed="false">Rear</button>
+      <button data-listener="2" aria-pressed="false">Engine bay</button>
+      <button data-listener="3" aria-pressed="false">Cabin</button>
+    </div>
+  </div>
   <p class="hint" id="wsnote">Changes rebuild the engine when you let go of a slider.</p>
   <div class="row seg" id="rowCrank" hidden>
     <label>Crankshaft</label>

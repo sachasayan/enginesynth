@@ -62,6 +62,7 @@
     0.68,
     0.68
   ],
+  "header_blowdown_gain": 0.42,
   "primary_d": 0.0415,
   "groups": [
     [

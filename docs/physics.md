@@ -174,10 +174,12 @@ where Q is the volume flow out of the opening. This is summed into an exhaust pa
 Added terms that are not resolved by the 1D model:
 
 - **Jet noise** at each tailpipe (and a blow-off vent): Lighthill's eighth-power law, acoustic power W = 3e−5 · ρ u⁸ A / c⁵, radiated as p_rms = sqrt(W ρ c / (4π r²)) of band-pass noise centred on a Strouhal number of 0.25 (f = 0.25 u/D, held between 150 Hz and 6 kHz).
-- **Structure noise**, a stand-in: the summed rate of cylinder pressure rise drives three band-pass "block modes" at 650, 1450 and 2900 Hz (Q 5, 6, 7). The frequencies and gains are invented and mixed low.
+- **Structure noise.** Pressure rise drives five estimated block modes at 280, 760, 1680, 3100 and 5100 Hz. Combustion adds short noise bursts. Valve closing excites two impact filters. A continuous noise source follows speed and cylinder count. The valve and continuous sources have independent pressure gains applied after synthesis. An air-cooled fan contributes on selected engines. See the [F20C comparison](listening.md#honda-f20c-engine-bay).
 - **Turbo whistle**, a stand-in (section 8).
 
-The simulation rate (48 to 192 kHz) is brought to 48 kHz by a windowed-sinc decimator (Blackman window, 48k + 1 taps for a ratio k, cutoff 0.45/k). The live mix puts the intake and block channels in the centre before filtering, rides the level (halving the dynamic range in dB against a slowly adapting reference) and soft-clips with tanh. Mixing before the linear decimator needs only two filters. Both playback paths use a stereo-linked power detector with a 10 ms attack and a 250 ms release.
+The simulation rate (48 to 192 kHz) is brought to 48 kHz by a windowed-sinc decimator (Blackman window, 48k + 1 taps for a ratio k, cutoff 0.45/k). Live playback filters each of the four sources separately. The [listener](../sim/src/listener.rs) mixes them using fixed relative delays, gains and first-order filters. Rear and engine bay add an early reflection 56 samples after the direct arrival. All paths run continuously, and switching smooths the weights with a 10 ms time constant. The shared acoustic stage adds diffuse reflections and EQ.
+
+The live gain reference R is the stock engine's simulated stereo RMS at full throttle and 65% redline. For the linked detector level divided by R, x, the gain before the asymmetric soft limiter is (0.14/R) × clamp(x, 0.04, 3)^(−0.22) × min(1, 3/x)^0.75. Both playback paths use a stereo-linked power detector with a 10 ms attack and a 250 ms release.
 
 The offline renderer primes the filters and detector from up to 250 ms of the scene's warmup. It writes the stems as 32-bit float pascals. For the listening mix it applies optional level compression, soft clipping and an 8 ms smoothstep taper at each boundary, shortened for very short clips. One gain adjustment for both channels caps the sample peak at 0.84 and the estimated reconstruction peak at 0.87. The estimate checks the three quarter-sample positions with a 32-tap Blackman-windowed sinc. Other reconstruction filters can give slightly different peaks.
 
@@ -255,3 +257,19 @@ Not modelled: wheelies, gearbox and wheel inertia, downforce, torque converters.
 - `engsim validate`: each real engine at its published peak-torque and peak-power speeds; `--write` regenerates `engines/VALIDATION.md`.
 - `engsim boost ...` and `engsim turbo ...`: rig tests of the blower and the turbocharger elements (delivered volume, work against Δp·V, map reproduction, turbine curve, energy and mass balances, transmission loss, spool, surge on lift-off).
 - `engsim afterfire ...` and `engsim liftoff ...`: the fueling models across every engine.
+
+### Short throttle transients and chamber outlets
+
+In live playback, naturally aspirated engines with a shared throttle have an additional
+stereo-linked peak control after the normal level adjustment and before soft limiting.
+It measures absolute throttle movement with a 35 ms decay and follows combined channel
+power with 0.55 ms attack and 16 ms release. The correction fades in between 5% and 27%
+accumulated travel and reduces only the excess above an indicated 0.20 RMS. This lets a
+short intake pressure front and a later exhaust front pass through the same control.
+It does not change throttle motion, fuel cut, the slow level detector or the raw stems.
+
+An expansion chamber ending directly in an open stinger uses a first-order 3.6 kHz
+low-pass on the volume flow sent to the microphone before differentiation. This is
+an estimated acoustic roll-off for those sharp pulses. Pressure waves in the chamber,
+reflections and port flow remain unchanged. Engines with conventional tailpipes retain
+their existing radiation response. See the [library listening check](listening.md#whole-library-listening-check).

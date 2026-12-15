@@ -634,6 +634,9 @@ pub struct EngineSpec {
     // intake (all derived)
     #[serde(default)]
     pub itb: bool,
+    /// LFA surge tank radiation and in-cabin sound duct.
+    #[serde(default)]
+    pub lfa_intake: bool,
     #[serde(default = "nan")]
     pub runner_len: f64,
     /// Per-cylinder runner lengths where they differ (empty = `runner_len` for all).
@@ -681,6 +684,17 @@ pub struct EngineSpec {
     pub muffler_d: f64,
     #[serde(default = "nan")]
     pub muffler_fric: f64,
+    /// Linear pressure gains for the continuous mechanical noise and valve impacts.
+    #[serde(default = "one")]
+    pub mechanical_noise_gain: f64,
+    #[serde(default = "one")]
+    pub valve_tick_gain: f64,
+    /// Optional two-bank acoustic path. Zero keeps the standard outlet mix.
+    #[serde(default)]
+    pub header_blowdown_gain: f64,
+    /// Two-bank silencer acoustic bypass. Zero disables the path.
+    #[serde(default)]
+    pub muffler_bypass_rpm: f64,
     /// muffler exit loss coefficient on the tailpipe's dynamic head for pipes solved along
     /// characteristics (absent: 7, fitted to the grid solver's muffler; see docs/physics.md, section 3)
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -810,6 +824,11 @@ impl EngineSpec {
 
     /// Fill every derived field that the definition left out, and check the rest.
     pub fn finish(mut self) -> Result<EngineSpec, String> {
+        for (name, gain) in [("header_blowdown_gain", self.header_blowdown_gain), ("mechanical_noise_gain", self.mechanical_noise_gain), ("valve_tick_gain", self.valve_tick_gain)] {
+            if !(0.0..=4.0).contains(&gain) {
+                return Err(format!("{name} must be in 0..=4"));
+            }
+        }
         let n = self.firing.len();
         if n == 0 {
             return Err("no cylinders".into());
@@ -846,6 +865,10 @@ impl EngineSpec {
         }
         if self.bank.len() != n || self.slot.len() != n {
             return Err("bank and slot need one entry per cylinder".into());
+        }
+        if self.lfa_intake && (!self.itb || self.bank.iter().any(|&b| b > 1)
+            || !self.bank.contains(&0) || !self.bank.contains(&1)) {
+            return Err("lfa_intake requires individual throttles and banks 0 and 1".into());
         }
         if !self.bank_dirs.is_empty() && self.bank.iter().any(|b| *b >= self.bank_dirs.len()) {
             return Err("a cylinder refers to a bank that bank_dirs does not list".into());
@@ -900,6 +923,9 @@ impl EngineSpec {
         fill(&mut self.heat_q, 2.5e6);
         if !(self.inertia > 0.0 && self.idle > 0.0 && self.redline > self.idle) {
             return Err("expected positive inertia and 0 < idle < redline".into());
+        }
+        if !(0.0..=self.redline).contains(&self.muffler_bypass_rpm) {
+            return Err("muffler_bypass_rpm must be between zero and redline".into());
         }
         if self.primary_len.len() != units {
             return Err(format!("primary_len needs {units} entries"));
